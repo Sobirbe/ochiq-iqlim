@@ -34,7 +34,9 @@ DOC_FILES = ["docs/METHODS.md", "docs/GAPS.md", "docs/ROADMAP.md",
              "docs/WATER.md", "docs/CLIMATE_HAZARDS.md",
              "docs/IMRS_PLATES_V07.md", "docs/REPRODUCIBILITY.md",
              "docs/ORTHOGRAPHY.md", "docs/REPORT.md",
-             "docs/DATA_MAINTENANCE.md", "docs/CLIMATE_SCENARIOS.md"]
+             "docs/DATA_MAINTENANCE.md", "docs/CLIMATE_SCENARIOS.md",
+             "docs/UPSTREAM_VERIFICATION.md",
+             "docs/SOURCE_MONITOR_WORKFLOW.md"]
 # Data downloads / core files (series files come from the registry).
 # v0.9.0 optimisation: slim runtime JSON staged for the front end
 # (full climate_hazards/aqueduct files stay as downloads); unused

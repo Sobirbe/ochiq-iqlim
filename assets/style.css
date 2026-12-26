@@ -332,3 +332,9 @@ path.district.nodata{fill:#d9d9d9;stroke-dasharray:3 2}
 .nodata-sw{background:repeating-linear-gradient(45deg,#d9d9d9 0 3px,#fff 3px 6px)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media (max-width:480px){.mapcontrols{justify-content:flex-start}.headlines{grid-template-columns:1fr 1fr}}
+path.district.incomplete{stroke:#7c2d12;stroke-width:1.6;stroke-dasharray:5 2}
+.incomplete-sw{background:repeating-linear-gradient(45deg,#f4a582 0 3px,#fff 3px 6px);outline:1px dashed #7c2d12}
+.map-pair{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+@media(max-width:768px){.map-pair{grid-template-columns:1fr}}
+.map-pair figure{margin:0}
+.map-pair figcaption{text-align:center;font-weight:600}
