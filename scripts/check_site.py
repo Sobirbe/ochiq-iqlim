@@ -916,8 +916,8 @@ with _tf.TemporaryDirectory() as _td:
     check(_n == 1030 and len(_pages) == 1030,
           f"static district pages 206x5=1030 ({len(_pages)})")
     _sm = open(os.path.join(_td, "sitemap.xml"), encoding="utf-8").read()
-    check(_sm.count("<url>") == 1035 and "district/nukus-city.html" in _sm
-          and 'hreflang="kaa"' in _sm, "sitemap 1035 urls with hreflang")
+    check(_sm.count("<url>") == 1036 and "district/nukus-city.html" in _sm
+          and 'hreflang="kaa"' in _sm, "sitemap 1036 urls with hreflang")
     _uz = open(os.path.join(_td, "district", "kumkurgan-district.html"),
                encoding="utf-8").read()
     check("Qumqörğon" in _uz and "report=analytical" in _uz

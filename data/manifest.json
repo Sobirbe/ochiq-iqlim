@@ -165,13 +165,13 @@
   },
   {
    "path": "data/indicator_registry.json",
-   "bytes": 547867,
-   "sha256": "2407e85a61a4895fba85b7de40ad5a677731ca27dd07c470c4b20e9066fd900a"
+   "bytes": 547866,
+   "sha256": "81417d854679576f82dce00ec3c745a05aeb9726c7f1020450b4220702a6466e"
   },
   {
    "path": "data/registry.json",
-   "bytes": 240952,
-   "sha256": "8053eb1c3f402a6e92705688eaf329ae7bde0613f0c7acc528d6d06a31262364"
+   "bytes": 240972,
+   "sha256": "093d425de969b3e682a313c20205afb54c894748514bd6ea813f612c6b1a6b28"
   },
   {
    "path": "data/series/biodiversity_intactness_msa.json",
