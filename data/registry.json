@@ -5254,7 +5254,7 @@
   "not_in_district_profile": 33,
   "profile_note": "42 = 40 theme-tab rows + population/area context headline; the other 33 are data-centre / plates / Aral / region-context only (v0.9.0: 111 -> 96 optimisation, then 96 -> 75 pressure-scope removal)"
  },
- "scope_rule": "Ecological indicators only, and allowed context only: temperature, population, territory area. PM2.5 included as ecological. All pressure/resource-context series (cropland, hydropower capacity, built share/volume density, emissions, solar/wind potential), water withdrawal and Plate XII were removed from the site 2026-12-26; their files stay in the repository for provenance, are not staged/deployed, and are recorded as removed_scope in data/indicator_registry.json. Housing amenities and drinking-water provision live on Ochiq Tuman.",
+ "scope_rule": "Ecological indicators only, and allowed context only: temperature, population, territory area. PM2.5 included as ecological. All pressure/resource-context series (cropland, hydropower capacity, built share/volume density, emissions, solar/wind potential), water withdrawal and former Plate XII (solar/wind) were removed from the site 2026-12-26; their files stay in the repository for provenance, are not staged/deployed, and are recorded as removed_scope in data/indicator_registry.json. Housing amenities and drinking-water provision live on Ochiq Tuman.",
  "removed_optimisation_v090": {
   "date": "2026-12-26",
   "note": "Removed from site registry/profile/data centre/report; series files retained in repository for provenance only, excluded from staging by scripts/stage_site.py and guarded by scripts/check_site.py. Series ids are recorded in data/indicator_registry.json."

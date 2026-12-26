@@ -8358,7 +8358,7 @@
     "uz-Cyrl": "Köppen-Geiger иқлим синфи 1991–2020 (устун). Бирлик: Köppen-Geiger class (categorical). Манба ва усул: Beck et al. (2023) High-resolution (1 km) Köppen-Geiger maps, figshare 21789074 v2; dominant class = modal 1 km class by district area (205 groups). Context label only.",
     "kaa": "Köppen-Geiger klimat klassı 1991–2020 (ústem). Birlik: Köppen-Geiger class (categorical). Derek hám usıl: Beck et al. (2023) High-resolution (1 km) Köppen-Geiger maps, figshare 21789074 v2; dominant class = modal 1 km class by district area (205 groups). Context label only.",
     "ru": "Класс климата Кёппена-Гейгера 1991–2020 (доминирующий). Единица: Köppen-Geiger class (categorical). Источник и метод: Beck et al. (2023) High-resolution (1 km) Köppen-Geiger maps, figshare 21789074 v2; dominant class = modal 1 km class by district area (205 groups). Context label only.",
-    "en": "Dominant (modal by area) Köppen-Geiger class 1991–2020. Class names in five languages on Plate XIII; Karakalpak class names are drafts pending native review."
+    "en": "Dominant (modal by area) Köppen-Geiger class 1991–2020. Class names in five languages on Plate XII; Karakalpak class names are drafts pending native review."
    },
    "ranking": "ranked_with_label",
    "theme": "land",
