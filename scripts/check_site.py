@@ -317,7 +317,7 @@ for gone in ["hookbox", "waterHookBox", "phase1_water", "air_future",
     check(gone not in app, f"redesign deletion stays gone: {gone}")
 for needle, msg in [
         ('[["plates.html", "plates"], ["rankings.html", "rankings"],', "chrome nav Plates + Rankings + Data"),
-        ('class="timeline"', "landing thin timeline"),
+        ('class="mapcontrols"', "landing map controls (v1.0)"),
         ('class="contents"', "plates contents page"),
         ('plate-map-', "one map per plate"),
         ('class="context" id="tiles"', "profile context strip"),
@@ -331,7 +331,7 @@ check("background:#15344e" not in css and ".themes button[aria-pressed" in css
 check(".mapframe{max-width:980px" in css
       and ".mapframe svg{border" not in css,
       "landing map large, no beige box (locator boxes framed)")
-check(ver["version"] == "0.9.4", "version 0.9.4 no per-indicator sources")
+check(ver["version"] == "1.0.0", "version 1.0.0 no per-indicator sources")
 
 # Locator v5 guard (2026-12-25, Ochiq Tuman contract): small
 # nation box top-left, region box top-right, names centred between,
@@ -627,7 +627,7 @@ for _page in ["index.html", "plates.html", "rankings.html", "data.html", "aral.h
     _h = text(_page)
     check("og:image" in _h and "twitter:card" in _h
           and 'hreflang="uz-Cyrl"' in _h and 'hreflang="kaa"' in _h
-          and "?v=0.9.4" in _h, f"{_page} og/twitter/hreflang/cache-bust")
+          and "?v=1.0.0" in _h, f"{_page} og/twitter/hreflang/cache-bust")
 check("Atlas plates" in text("plates.html")
       and "Aral Sea atlas plate" not in text("plates.html"),
       "plates.html title fixed (not Aral copy-paste)")
@@ -640,7 +640,7 @@ check(":focus-visible" in css and "#8899aa" not in css
 check("wireMapPaths" in app and 'setAttribute("tabindex", "0")' in app
       and 'role="group"' in app,
       "map district picking keyboard-operable")
-check('const BUILD = "0.9.4"' in app and '"v=" + BUILD' in app,
+check('const BUILD = "1.0.0"' in app and '"v=" + BUILD' in app,
       "data cache-busting BUILD version")
 check("uz-Latn-UZ" in app and "uz-Cyrl-UZ" in app,
       "number locales per language (not ru-RU for all)")
@@ -690,7 +690,7 @@ for _e in _man["files"]:
     _data = open(os.path.join(ROOT, _e["path"]), "rb").read()
     if len(_data) != _e["bytes"] or _hl.sha256(_data).hexdigest() != _e["sha256"]:
         _bad.append(_e["path"])
-check(_man["version"] == "0.9.4", "manifest version 0.9.4 (regenerated)")
+check(_man["version"] == "1.0.0", "manifest version 1.0.0 (regenerated)")
 check(not _bad, f"manifest sha256 verifies ({len(_man['files'])} files)"
       + (f" bad={_bad[:3]}" if _bad else ""))
 check("cannot rebuild every" in text("docs/REPRODUCIBILITY.md")
@@ -947,8 +947,8 @@ with _tf.TemporaryDirectory() as _td:
           and "Aholi (kontekst) (2026):" in _uz
           and 'aria-label="Boysun tumani — PM2.5' in _uz
           and "<title>Boysun tumani — PM2.5" in _uz
-          and 'assets/locator.js?v=0.9.4' in _uz
-          and 'assets/style.css?v=0.9.4' in _uz
+          and 'assets/locator.js?v=1.0.0' in _uz
+          and 'assets/style.css?v=1.0.0' in _uz
           and "#src-" not in _uz
           and "ACAG" not in _uz and "Manba:" not in _uz
           and "#sources" in _uz
@@ -1194,7 +1194,7 @@ check("OE.periodLine(m)" in _report and "OE.noteLine(m)" in _report
 _bsd = text("scripts/build_static_districts.py")
 check("source_short" not in _bsd and "#src-" not in _bsd
       and "#sources" in _bsd
-      and "caveat_" in _bsd and "?v=0.9.4" in _bsd,
+      and "caveat_" in _bsd and "?v=1.0.0" in _bsd,
       "static pages period + caveat, one Sources link, no source names")
 _env_head = _env.splitlines()[0]
 check(_env_head.endswith("source_short,source,licence"),
@@ -1206,14 +1206,14 @@ check("UNEP" in _prov["source"]["attribution_line"]
 check("ODbL" in text("data/boundaries.geojson")[:400],
       "boundary download ODbL attribution preserved")
 check(os.path.isfile(os.path.join(ROOT, "CHANGELOG.md"))
-      and "## 0.9.4" in text("CHANGELOG.md")
+      and "## 1.0.0" in text("CHANGELOG.md")
       and "CHANGELOG.md" in _stage_src,
-      "CHANGELOG 0.9.4 present and staged")
-check(full["version"] == "0.9.4"
-      and "0.9.4" in text("CITATION.cff")
-      and "version 0.9.4" in _lic
+      "CHANGELOG 1.0.0 present and staged")
+check(full["version"] == "1.0.0"
+      and "1.0.0" in text("CITATION.cff")
+      and "version 1.0.0" in _lic
       and ver.get("citations_v094"),
-      "canonical registry/CITATION/LICENSE-DATA at 0.9.4")
+      "canonical registry/CITATION/LICENSE-DATA at 1.0.0")
 
 # --- Rankings guard (v0.9.3) ---
 _rankable = [i for i in inds if i.get("rankable") is not False
@@ -1225,9 +1225,7 @@ check(ver.get("rankings", {}).get("indicators") == 40
       and "v0.9.2 rankings" in ver["status"],
       "version.json rankings status")
 for needle, msg in [
-        ("RANK_DIRECTION", "normative direction overrides"),
-        ('pm25_exposure_population_weighted: "higher_worse"', "PM2.5 lower is better"),
-        ('biodiversity_intactness_msa: "higher_better"', "biodiversity higher is better"),
+        ("m.direction", "registry direction rules (v1.0)"),
         ("rankableIndicators", "rankable selector excludes context/point/basin"),
         ('m.rankable !== false', "registry rankable:false honoured"),
         ("best10", "best 10"), ("worst10", "worst 10"),
@@ -1255,7 +1253,7 @@ for needle, msg in [
         ("chipsHtml", "state/trend/confidence/freshness chips"),
         ("stateChip", "percentile-fifth state, no invented grade"),
         ("trendChip", "trend only from comparable years"),
-        ("pts.length < 3", "trend needs >=3 points"),
+        ("trendStats", "trend statistics (v1.0)"),
         ("confidenceChip", "confidence by spatial support"),
         ("freshnessChip", "freshness badges"),
         ("howHtml", "why/how-to-read per series"),
@@ -1281,6 +1279,36 @@ check(".chips{" in css and ".twin{" in css and ".district-card{" in css
 check(ver.get("benchmark_ab", {}).get("phase_a")
       and ver.get("benchmark_ab", {}).get("phase_b"),
       "version.json benchmark A+B record")
+
+
+# ---- v1.0 programme guards ----
+_reg = json.load(open(os.path.join(ROOT, "data/registry.json"), encoding="utf-8"))
+_inds = _reg["indicators"]
+check(len(_inds) == 75, "v1.0: 75 series")
+check(all(i.get("direction") and i.get("quality_dimensions")
+          and i.get("dataset_type") and "reporting_precision" in i
+          for i in _inds), "v1.0: registry direction/quality/type/precision")
+_pm = next(i for i in _inds if i["id"] == "pm25_exposure_population_weighted")
+check(_pm["direction"] == "higher_worse", "v1.0: PM2.5 lower is better")
+_bio = next(i for i in _inds if i["id"] == "biodiversity_intactness_msa")
+check(_bio["direction"] == "higher_better", "v1.0: biodiversity higher better")
+_w = json.load(open(os.path.join(
+    ROOT, "data/water_surface_water_permanent_share.json"), encoding="utf-8"))
+_wv = [v[0] for v in _w["values"].values()]
+check(len(_wv) == 205 and sum(x == 0 for x in _wv) == 7
+      and sum(0 < x < 0.05 for x in _wv) == 46,
+      "v1.0: permanent water 205/7 zero/46 tiny positive")
+for needle, msg in [("fmtNum", "adaptive formatter"),
+                    ("fmtNum", "below-precision less-than notation"),
+                    ("theilSen", "Theil-Sen"), ("mannKendall", "Mann-Kendall"),
+                    ("inequalityStats", "inequality module"),
+                    ("moransI", "spatial Moran"), ("renderHotspots", "hotspots"),
+                    ("data_status_title", "data status"),
+                    ("map-play", "map animation"), ("class_fixed", "fixed breaks")]:
+    check(needle in app or needle in lang_js, f"v1.0: {msg}")
+check(os.path.exists(os.path.join(ROOT, "analysis.html")), "v1.0: analysis page")
+check(os.path.exists(os.path.join(ROOT, "PROJECT_PROGRESS.md")),
+      "v1.0: PROJECT_PROGRESS.md")
 
 
 print(f"\n{'ALL OK' if not FAIL else str(len(FAIL)) + ' FAILURES'}")

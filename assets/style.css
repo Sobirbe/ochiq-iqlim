@@ -320,3 +320,15 @@ section#about,section#sources{scroll-margin-top:12px}
 .comparewrap table{table-layout:fixed;font-size:14px}
 .comparewrap th:first-child{width:30%;overflow-wrap:anywhere}
 .comparewrap td.num{white-space:normal;overflow-wrap:anywhere}
+
+/* v1.0: headlines, map controls, accessibility */
+.headlines{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:12px 0 20px}
+.headline-card{border:1px solid #d7e0e8;border-radius:10px;padding:12px;text-align:center}
+.mapcontrols{display:flex;flex-wrap:wrap;gap:8px;align-items:end;justify-content:center;margin:10px 0}
+.mapcontrols label{display:flex;flex-direction:column;gap:2px;font-size:.85rem;text-align:left}
+.mapcontrols select,.mapcontrols input,.mapcontrols button{min-height:40px}
+:focus-visible{outline:3px solid #b25f00;outline-offset:2px}
+path.district.nodata{fill:#d9d9d9;stroke-dasharray:3 2}
+.nodata-sw{background:repeating-linear-gradient(45deg,#d9d9d9 0 3px,#fff 3px 6px)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media (max-width:480px){.mapcontrols{justify-content:flex-start}.headlines{grid-template-columns:1fr 1fr}}

@@ -22,10 +22,10 @@ if not os.path.isabs(OUT):
 
 # Root files that are public.
 ROOT_FILES = ["index.html", "aral.html", "data.html", "plates.html",
-              "rankings.html",
+              "rankings.html", "analysis.html",
               "profile.html", "robots.txt", "sitemap.xml", "og.png",
               "version.json", "LICENSE", "LICENSE-DATA.md", "CHANGELOG.md",
-              "CITATION.cff", "README.md"]
+              "CITATION.cff", "README.md", "PROJECT_PROGRESS.md"]
 # Public docs only. Internal notes stay in the repo, never deployed:
 # IMRS_ATLAS_PAGES.md, IMRS_DOWNLOAD_2026-12-24.md,
 # IMRS_HSE_ATLAS_SOURCES.md, ECOATLAS_SOURCE.md, OVERNIGHT_2026-12-24.md,
@@ -33,7 +33,8 @@ ROOT_FILES = ["index.html", "aral.html", "data.html", "plates.html",
 DOC_FILES = ["docs/METHODS.md", "docs/GAPS.md", "docs/ROADMAP.md",
              "docs/WATER.md", "docs/CLIMATE_HAZARDS.md",
              "docs/IMRS_PLATES_V07.md", "docs/REPRODUCIBILITY.md",
-             "docs/ORTHOGRAPHY.md", "docs/REPORT.md"]
+             "docs/ORTHOGRAPHY.md", "docs/REPORT.md",
+             "docs/DATA_MAINTENANCE.md", "docs/CLIMATE_SCENARIOS.md"]
 # Data downloads / core files (series files come from the registry).
 # v0.9.0 optimisation: slim runtime JSON staged for the front end
 # (full climate_hazards/aqueduct files stay as downloads); unused
@@ -49,7 +50,10 @@ DATA_FILES = ["data/registry.json", "data/indicator_registry.json",
               "data/climate_hazards_runtime.json",
               "data/aqueduct_runtime.json",
               "data/groundwater_g3p.json", "data/environment.csv",
-              "data/manifest.json",
+              "data/manifest.json", "data/spatial_adjacency.json",
+              "data/source_manifest.json",
+              "data/data_dictionary.json",
+              "data/geography_crosswalk.json",
               "data/gsw_district_surface_water.csv",
               "data/aqueduct_district_water_stress.csv",
               "data/aqueduct_district_water_stress.json",

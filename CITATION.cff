@@ -20,7 +20,7 @@ abstract: >-
 # Author is the project name; the site carries no personal author credit.
 authors:
   - name: "Ochiq EcoAtlas project"
-version: "0.9.4"
+version: "1.0.0"
 date-released: "2026-12-26"
 url: "https://sobirbe.github.io/ochiq-ecoatlas/"
 repository-code: "https://github.com/Sobirbe/ochiq-ecoatlas"

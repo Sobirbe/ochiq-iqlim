@@ -20,18 +20,44 @@ const LANG = window.OI.lang;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
   c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const BUILD = "0.9.4";  /* cache-busting, matches version.json */
+const BUILD = "1.0.0";  /* cache-busting, matches version.json */
 const LOCALES = {uz: "uz-Latn-UZ", "uz-Cyrl": "uz-Cyrl-UZ",
                  kaa: ["kaa", "uz-Latn-UZ"], ru: "ru-RU", en: "en-GB"};
 const fmt = new Intl.NumberFormat(LOCALES[LANG] || "en-GB",
   {maximumFractionDigits: 1});
-const fmtVal = v => v == null || Number.isNaN(v) ? "—" : fmt.format(v);
+/* Phase 1 (v1.0): one shared indicator-aware formatter. A positive
+   observation never renders as exact zero: below reporting precision
+   it reads "<0.01" (sign-aware). True zero stays "0", missing "—".
+   Registry reporting_precision is authoritative; raw downloads keep
+   exact values. */
+const nf = (min, max) => new Intl.NumberFormat(LOCALES[LANG] || "en-GB",
+  {minimumFractionDigits: min, maximumFractionDigits: max});
+function fmtNum(v, precision) {
+  if (v == null || Number.isNaN(v)) return "—";
+  if (v === 0) return nf(0, 0).format(0);
+  const p = precision == null ? (Math.abs(v) >= 100 ? 1
+    : Math.abs(v) >= 1 ? 2 : 2) : precision;
+  const step = Math.pow(10, -p);
+  if (Math.abs(v) < step)
+    return (v > 0 ? "<" : ">-") + nf(p, p).format(step);
+  let out = nf(p, p).format(v);
+  if (parseFloat(out.replace(/[^0-9.\-]/g, "")) === 0)
+    out = (v > 0 ? "<" : ">-") + nf(p, p).format(step);
+  return out;
+}
+const fmtVal = v => Number.isInteger(v) ? nf(0,0).format(v) : fmtNum(v);
 const fmtInd = (m, v) => typeof v === "string" ? esc(catLabel(m, v))
-  : v == null || Number.isNaN(v) ? "—"
-  : (m.unit === "score 0-5" || m.unit === "% of district area")
-    ? new Intl.NumberFormat(LOCALES[LANG] || "en-GB",
-        {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(v)
-    : fmt.format(v);
+  : fmtNum(v, m.reporting_precision);
+const fmtChange = (m, delta, base) => {
+  /* Percentage-point vs relative change, never confused. */
+  if (delta == null || Number.isNaN(delta)) return "—";
+  const sign = delta > 0 ? "+" : "";
+  const isPct = /%/.test(m.unit || "");
+  let out = sign + fmtNum(delta, m.reporting_precision) + " " +
+    (isPct ? T("percentage_points") : unitLabel(m));
+  if (base) out += ` (${sign}${fmtNum(100 * delta / Math.abs(base), 1)}%)`;
+  return out;
+};
 const whenLabel = (m, l) => /^\d{4}$/.test(String(l.when)) ? String(l.when) : periodOf(m);
 const qs = new URLSearchParams(location.search);
 const THEMES = ["water", "land", "air", "hazards", "biodiversity"];
@@ -224,18 +250,11 @@ const periodOf = m => {
    comparable numeric years in the same series; confidence follows
    spatial support and quality flag; freshness follows the period,
    with static normals and modelled futures labelled as such. */
-const DIRECTION_OVERRIDES = {
-  tree_cover_loss_share_2001_2025: "higher_worse",
-  land_degradation_share_sdg1531: "higher_worse",
-  soil_salinity_share_ece_gt4: "higher_worse",
-  soc_stock_0_30cm: "higher_better",
-  biodiversity_intactness_msa: "higher_better",
-  landslide_susceptibility_high_share: "higher_worse",
-  pm25_exposure_population_weighted: "higher_worse",
-};
-const directionOf = m => DIRECTION_OVERRIDES[m.id] ||
-  (["higher_better", "higher_worse"].includes(m.polarity)
-    ? m.polarity : "neutral");
+/* Phase 4: direction rules live in the registry (m.direction):
+   higher_better / higher_worse are normative; descriptive and
+   context_dependent use highest/lowest, never best/worst. */
+const directionOf = m => ["higher_better", "higher_worse"].includes(m.direction)
+  ? m.direction : "neutral";
 function percentileOf(value, values) {
   const vals = values.filter(v => typeof v === "number" && !Number.isNaN(v));
   if (typeof value !== "number" || vals.length < 10) return null;
@@ -250,49 +269,134 @@ function stateChip(m, l, all) {
   const q = Math.min(5, Math.floor(pct / 20) + 1);
   return [T("chip_state"), `${T("state_q" + q)} · ${pct}%`];
 }
-function trendChip(m, s, geoCode) {
-  if (isCategorical(m)) return [T("chip_trend"), T("trend_na")];
+/* Phase 5: endpoint change ≠ long-term trend. 1 obs snapshot,
+   2 endpoint only, 3–4 descriptive/limited, 5–9 exploratory slope,
+   ≥10 Theil–Sen slope + Mann–Kendall (tie-corrected normal approx;
+   serial dependence not modelled — stated in methodology).
+   No interpolation; irregular spacing handled via calendar years. */
+function theilSen(pts) {
+  const slopes = [];
+  for (let i = 0; i < pts.length; i++)
+    for (let j = i + 1; j < pts.length; j++)
+      if (pts[j][0] !== pts[i][0])
+        slopes.push((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0]));
+  return slopes.length ? median(slopes) : null;
+}
+function mannKendall(pts) {
+  const n = pts.length; let S = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++)
+    S += Math.sign(pts[j][1] - pts[i][1]);
+  const ties = {};
+  pts.forEach(p => ties[p[1]] = (ties[p[1]] || 0) + 1);
+  const tieTerm = Object.values(ties)
+    .reduce((a, t) => a + t * (t - 1) * (2 * t + 5), 0);
+  const varS = (n * (n - 1) * (2 * n + 5) - tieTerm) / 18;
+  if (!varS) return null;
+  const z = (S - Math.sign(S)) / Math.sqrt(varS);
+  const p = 2 * (1 - 0.5 * (1 + erf(Math.abs(z) / Math.SQRT2)));
+  return {S, z, p};
+}
+function erf(x) { /* Abramowitz–Stegun 7.1.26 */
+  const t = 1 / (1 + 0.3275911 * x);
+  return 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+    - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+}
+function trendStats(m, s, geoCode) {
   const pts = points(s, geoCode)
     .filter(p => /^\d{4}$/.test(String(p[0])) && typeof p[1] === "number")
-    .sort((a, b) => a[0] - b[0]);
-  if (pts.length < 3 || pts[pts.length - 1][0] - pts[0][0] < 2)
-    return [T("chip_trend"), T("trend_na")];
+    .map(p => [+p[0], p[1]]).sort((a, b) => a[0] - b[0]);
+  if (!pts.length) return null;
+  const vals = pts.map(p => p[1]);
+  const sorted = [...vals].sort((a, b) => a - b);
+  const q = f => sorted[Math.min(sorted.length - 1,
+    Math.floor(f * sorted.length))];
   const first = pts[0], last = pts[pts.length - 1];
-  const delta = last[1] - first[1];
-  const scale = Math.max(Math.abs(first[1]), Math.abs(last[1]), 1e-9);
-  const key = Math.abs(delta) / scale < 0.02 ? "trend_flat"
-    : delta > 0 ? "trend_up" : "trend_down";
-  const sign = delta > 0 ? "+" : "";
+  const span = last[0] - first[0];
+  return {pts, n: pts.length, first, last,
+    missingYears: span + 1 - pts.length,
+    endpoint: last[1] - first[1],
+    relative: first[1] ? (last[1] - first[1]) / Math.abs(first[1]) : null,
+    annualised: span ? (last[1] - first[1]) / span : null,
+    slope: pts.length >= 5 ? theilSen(pts) : null,
+    mk: pts.length >= 10 ? mannKendall(pts) : null,
+    min: Math.min(...vals), max: Math.max(...vals),
+    median: median(vals), iqr: q(.75) - q(.25),
+    recent: pts.length >= 3 ? last[1] - pts[pts.length - 3][1] : null};
+}
+function trendChip(m, s, geoCode) {
+  if (isCategorical(m) || m.trend_eligible === false)
+    return [T("chip_trend"), T("trend_na")];
+  const st = trendStats(m, s, geoCode);
+  if (!st || st.n < 2)
+    return [T("chip_trend"), st ? T("snapshot_only") : T("trend_na")];
+  if (st.n === 2)
+    return [T("chip_trend"), `${T("endpoint_change")} ${st.first[0]}–${st.last[0]} (${fmtChange(m, st.endpoint, st.first[1])})`];
+  const slope = st.slope != null ? st.slope : st.annualised;
+  const clear = st.mk ? st.mk.p < 0.05 : Math.abs(st.endpoint) > 0;
+  const key = !clear ? "trend_flat" : slope > 0 ? "trend_up" : "trend_down";
+  const label = st.n >= 10 ? T("robust_trend")
+    : st.n >= 5 ? T("exploratory_trend") : T("limited_evidence");
   return [T("chip_trend"),
-    `${T(key)} ${first[0]}–${last[0]} (${sign}${fmtVal(delta)} ${unitLabel(m)})`];
+    `${T(key)} ${st.first[0]}–${st.last[0]} (${fmtChange(m, st.endpoint, st.first[1])}; ${label.toLowerCase()})`];
 }
+function trendDetailHtml(m, s, geoCode) {
+  const st = trendStats(m, s, geoCode);
+  if (!st || st.n < 2) return "";
+  const rows = [
+    [T("observations_n"), st.n], [T("missing_years"), st.missingYears],
+    [T("endpoint_change"), fmtChange(m, st.endpoint, st.first[1])],
+    ...(st.slope != null ? [[T("trend_slope"),
+      fmtNum(st.slope, 3) + " " + unitLabel(m)]] : []),
+    ...(st.mk ? [["Mann–Kendall p", fmtNum(st.mk.p, 3)]] : []),
+    ["min–max", `${fmtInd(m, st.min)}–${fmtInd(m, st.max)}`],
+    [T("median_district").split(" ")[0], fmtInd(m, st.median)],
+    ["IQR", fmtNum(st.iqr, m.reporting_precision)],
+  ];
+  return `<p class="meta">` + rows.map(([k, v]) =>
+    `${esc(k)}: <b>${esc(v)}</b>`).join(" · ") + `</p>`;
+}
+/* Phase 3: multidimensional evidence quality from the registry,
+   separate from ranking eligibility; official ≠ automatically high. */
 function confidenceChip(m) {
-  const sup = m.spatial_support || "";
-  let key = "conf_medium";
-  if (sup === "district_measured" || m.quality_flag === "official")
-    key = "conf_high";
-  if (["point_station", "district_aggregated_modelled_basin",
-       "regional_context", "national_context", "aral_window_context"]
-      .includes(sup) || m.rankable === false)
-    key = "conf_low";
-  if (sup === "district_aggregated_grid" && m.quality_flag !== "official")
-    key = "conf_medium";
-  return [T("chip_confidence"), T(key)];
+  const q = m.evidence_quality || "medium";
+  return [T("evidence_quality"), T("conf_" + q)];
 }
+function qualityDetailHtml(m) {
+  const d = m.quality_dimensions || {};
+  const keys = [["provenance", "quality_provenance"],
+    ["measurement_method", "quality_method"],
+    ["spatial_representativeness", "quality_spatial"],
+    ["temporal_completeness", "quality_temporal"],
+    ["spatial_coverage", "quality_coverage"],
+    ["validation_evidence", "quality_validation"],
+    ["comparability", "quality_comparability"],
+    ["observation_recency", "quality_recency"]];
+  return `<p class="meta"><b>${esc(T("evidence_quality"))}:</b> ` +
+    keys.filter(([k]) => d[k]).map(([k, tk]) =>
+      `${esc(T(tk))}: ${esc(T("conf_" + d[k]))}`).join(" · ") +
+    ` · <a class="srclink" href="${sourcesUrl(m.id)}">${esc(T("source_method_link"))}</a></p>`;
+}
+/* Phase 3: dynamic, dataset-type-aware freshness — no fixed
+   2026/2025/2022 thresholds. Normals/scenarios/static labelled. */
 function freshnessChip(m) {
-  const period = String(m.period || "");
-  const years = (period.match(/\d{4}/g) || []).map(Number);
+  const type = m.dataset_type || "historical_snapshot";
+  const period = periodOf(m);
+  if (type === "climate_normal" || type === "static_geography")
+    return [T("chip_freshness"), `${T("fresh_static")}${period ? " · " + period : ""}`];
+  if (type === "future_scenario")
+    return [T("chip_freshness"), `${T("fresh_future")}${period ? " · " + period : ""}`];
+  if (type === "live_observation")
+    return [T("chip_freshness"), T("fresh_current")];
+  const years = (String(m.period || "").match(/\d{4}/g) || []).map(Number);
   const covYears = m.coverage && m.coverage.years;
-  const end = years.length ? Math.max(...years)
-    : covYears ? covYears[1] : null;
-  let key = "fresh_older";
-  if (/baseline|normal|climatology|static|candidate geometry|long-term/i.test(period))
-    key = "fresh_static";
-  else if (end && end > 2026) key = "fresh_future";
-  else if (end && end >= 2025) key = "fresh_current";
-  else if (end && end >= 2022) key = "fresh_recent";
-  return [T("chip_freshness"),
-    `${T(key)}${periodOf(m) ? " · " + periodOf(m) : ""}`];
+  const end = years.length ? Math.max(...years) : covYears ? covYears[1] : null;
+  const now = new Date().getFullYear();
+  const expected = m.expected_update_frequency === "annual" ? 2
+    : m.expected_update_frequency === "periodic" ? 5 : 99;
+  const key = end == null ? "fresh_older"
+    : now - end <= expected ? "fresh_current"
+    : now - end <= expected + 3 ? "fresh_recent" : "fresh_older";
+  return [T("chip_freshness"), `${T(key)}${period ? " · " + period : ""}`];
 }
 function chipsHtml(m, s, geoCode, l, all) {
   const chips = [stateChip(m, l, all), trendChip(m, s, geoCode),
@@ -365,7 +469,7 @@ function tableTwinHtml(title, rows, m, csvKey) {
     `${esc(T("download_csv"))}</button></p>` +
     `<div class="tablewrap twinwrap"><table><thead><tr>` +
     `<th>${esc(T("district"))}</th><th>${esc(T("region"))}</th>` +
-    `<th class="num">${esc(T("value_col"))}</th></tr></thead>` +
+    `<th class="num">${esc(T("value_col"))}</th><th class="num">${esc(T("within_region_rank"))}</th></tr></thead>` +
     `<tbody>${body}</tbody></table></div></details>`;
 }
 document.addEventListener("click", e => {
@@ -498,15 +602,45 @@ function aralSvg(proj, labels = true) {
     (labels ? lab([63.4, 37.85], "amu") + lab([67.6, 40.55], "syr") : "") +
     `</g>`;
 }
-function colourScale(values, palette) {
-  const vs = [...values].filter(v => v != null);
-  const lo = Math.min(...vs), hi = Math.max(...vs);
-  return {lo, hi, of: v => {
-    if (v == null) return "#d9d9d9";
-    const t = hi === lo ? .5 : (v - lo) / (hi - lo);
-    return palette[Math.min(palette.length - 1, Math.floor(t * palette.length))];
+/* Phase 6: documented classification. Fixed breaks (default for
+   temporal comparison) use all-years range; quantile and
+   equal-interval use the shown year. Missing (#d9d9d9 hatch via
+   class) never shares the zero colour. Diverging palette for
+   signed change maps. */
+const DIVERGING = ["#2166ac", "#92c5de", "#f7f7f7", "#f4a582", "#b2182b"];
+function colourScale(values, palette, opts = {}) {
+  const vs = [...values].filter(v => v != null && typeof v === "number")
+    .sort((a, b) => a - b);
+  if (!vs.length) return {lo: null, hi: null, breaks: [], of: () => "#d9d9d9"};
+  const lo = vs[0], hi = vs[vs.length - 1];
+  const n = palette.length;
+  let breaks;
+  if (opts.classification === "quantile")
+    breaks = Array.from({length: n - 1}, (_, i) =>
+      vs[Math.min(vs.length - 1, Math.floor((i + 1) * vs.length / n))]);
+  else
+    breaks = Array.from({length: n - 1}, (_, i) =>
+      lo + (hi - lo) * (i + 1) / n);
+  return {lo, hi, breaks, of: v => {
+    if (v == null || typeof v !== "number") return "#d9d9d9";
+    let idx = breaks.findIndex(b => v <= b);
+    if (idx < 0) idx = n - 1;
+    return palette[idx];
   }};
 }
+function valuesAt(s, year) {
+  const out = new Map();
+  for (const code of Object.keys(s.values || {})) {
+    const pts = points(s, code);
+    const hit = year == null ? pts[pts.length - 1]
+      : pts.find(p => String(p[0]) === String(year));
+    if (hit && typeof hit[1] === "number") out.set(code, hit[1]);
+  }
+  return out;
+}
+const seriesYears = s => [...new Set(Object.keys(s.values || {})
+  .flatMap(c => points(s, c).map(p => p[0]))
+  .filter(y => /^\d{4}$/.test(String(y))))].sort();
 /* Map district picking by keyboard as well as mouse/touch: every
    clickable district path is a focusable link, Enter/Space selects. */
 function wireMapPaths(svg, selector = "path.district") {
@@ -528,15 +662,32 @@ const pointNote = m => m.spatial_support === "point_station"
   ? `<br><small>${esc(T("point_map_note"))}</small>` : "";
 
 /* Choropleth into an <svg>; regional series fill whole regions. */
-function drawChoropleth(svg, m, s, w = 860, h = 500) {
-  const vals = latestAll(s);
+function drawChoropleth(svg, m, s, w = 860, h = 500, opts = {}) {
+  let vals = opts.values || valuesAt(s, opts.year);
+  if (opts.changeFrom != null) {
+    const base = valuesAt(s, opts.changeFrom), ch = new Map();
+    for (const [k, v] of vals) if (base.has(k))
+      ch.set(k, opts.relative && base.get(k)
+        ? 100 * (v - base.get(k)) / Math.abs(base.get(k)) : v - base.get(k));
+    vals = ch;
+  }
   const regional = m.spatial_support === "regional_context";
-  const scale = colourScale(vals.values(), IND_PALETTES[m.id] || PALETTES[m.theme] || PALETTES.land);
-  const proj = projector(GEO.features, w, h, {includeAral: true});
+  const palette = opts.changeFrom != null ? DIVERGING
+    : IND_PALETTES[m.id] || PALETTES[m.theme] || PALETTES.land;
+  const scaleVals = opts.classification === "fixed" || opts.fixedValues
+    ? (opts.fixedValues || seriesYears(s).flatMap(y =>
+        [...valuesAt(s, y).values()])) : vals.values();
+  const scale = colourScale(scaleVals, palette,
+    {classification: opts.classification === "quantile" ? "quantile" : "equal"});
+  const feats = opts.regionZoom
+    ? GEO.features.filter(f => f.properties.map_group.startsWith(opts.regionZoom))
+    : GEO.features;
+  const proj = projector(feats.length ? feats : GEO.features, w, h,
+    {includeAral: !opts.regionZoom});
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   const paths = [];
   let html = "";
-  for (const f of GEO.features) {
+  for (const f of feats) {
     const codes = f.properties.map_group.split("+");
     const key = regional ? codes[0].slice(0, 4)
                          : vals.has(f.properties.map_group) ? f.properties.map_group
@@ -548,7 +699,7 @@ function drawChoropleth(svg, m, s, w = 860, h = 500) {
     const d = pathFor(f.geometry, proj);
     paths.push({group: f.properties.map_group, d});
     const name = regional ? regionName(key) : codes.map(districtName).join(" + ");
-    html += `<path class="district" data-code="${codes[0]}" data-group="${f.properties.map_group}" d="${d}" style="fill:${scale.of(v)}"><title>${esc(name)}: ${fmtVal(v)} ${esc(unitLabel(m))}</title></path>`;
+    html += `<path class="district${v == null ? " nodata" : ""}" data-code="${codes[0]}" data-group="${f.properties.map_group}" d="${d}" style="fill:${scale.of(v)}"><title>${esc(name)}: ${v == null ? esc(T("no_data")) : fmtInd(m, v) + " " + esc(unitLabel(m))}</title></path>`;
   }
   svg.innerHTML = html + aralSvg(proj) +
     regionBorderOverlay(paths, w, h, "choro" + Math.random().toString(36).slice(2, 7), 1.7);
@@ -559,6 +710,7 @@ function drawChoropleth(svg, m, s, w = 860, h = 500) {
 /* ---------- chrome ---------- */
 function renderChrome(active) {
   const nav = [["plates.html", "plates"], ["rankings.html", "rankings"],
+               ["analysis.html", "analysis_title"],
                ["data.html", "data_short"]]
     .map(([href, k]) =>
       `<a href="${href}?lang=${LANG}"${active === href ? ' aria-current="page"' : ""}>${esc(T(k))}</a>`)
@@ -687,12 +839,14 @@ async function cardHtml(m, code, regionCode) {
   if (m.id === "baseline_water_stress") extra = await aqueductExtra(resolveKey(s, geoCode));
   const combined = resolveKey(s, geoCode).includes("+");
   const detail = (isCategorical(m) ? ""
-      : trendSvg(points(s, geoCode), unitLabel(m), null)) + extra;
+      : trendSvg(points(s, geoCode), unitLabel(m), null) +
+        trendDetailHtml(m, s, geoCode)) + qualityDetailHtml(m) + extra;
   return `<article class="row"><div class="rhead">` +
     `<div class="rname">${esc(indLabel(m))}<small>${geoBadge(m)}${combined ? " · " + esc(T("combined_namangan")) : ""}${periodOf(m) ? " · " + periodLine(m) : ""}</small></div>` +
     `<div class="rval">${l ? fmtInd(m, l.value) + " <small>" + esc(unitLabel(m)) + "</small>" : "—"}</div></div>` +
     `<div class="rmeta">${l ? esc(whenLabel(m, l)) : esc(T("no_data"))}${bench ? " · " + esc(bench) : ""}${regionMedianNote ? " · " + esc(regionMedianNote) : ""}</div>` +
     chipsHtml(m, s, geoCode, l, all) +
+    `<div class="meta"><a class="srclink" href="${sourcesUrl(m.id)}">${esc(T("source_method_link"))}</a></div>` +
     noteLine(m) +
     `<details><summary>${esc(T("how_read"))}</summary>${howHtml(m, all)}${detail}</details>` +
     `</article>`;
@@ -729,56 +883,186 @@ const themeIndicators = theme =>
 async function landing() {
   renderChrome("index.html");
   document.title = T("site_name");
+  /* Phase 6/7: search → validated national headlines (documented
+     weighting, never a plain mean of district percentages) → map
+     with year/classification/animation/zoom/download/share. */
+  const state = {theme: qs.get("theme") && THEMES.includes(qs.get("theme"))
+      ? qs.get("theme") : "water",
+    ind: qs.get("indicator"), year: qs.get("year"),
+    classification: qs.get("class") || "fixed",
+    region: qs.get("region") || "", timer: null};
   $("app").innerHTML =
     `<h1>${esc(T("site_name"))}</h1><div class="rule"></div>` +
     `<p class="tagline">${esc(T("tagline"))}</p>` +
     searchHtml() +
+    `<section aria-label="${esc(T("headline_indicators"))}">` +
+    `<h2>${esc(T("headline_indicators"))}</h2><div id="headlines" class="headlines"></div></section>` +
     `<div class="themes" role="group">` + THEMES.map(th =>
-      `<button type="button" data-theme="${th}" aria-pressed="${th === "water"}">${esc(T("theme_" + th))}</button>`).join("") + `</div>` +
-    `<div class="mapframe"><svg id="natmap" role="group" aria-label="map"></svg></div>` +
-    `<div class="timeline" aria-hidden="true">` +
-      [1980, 2020, 2050].map((y, i) =>
-        `<i style="left:${[4, 50, 96][i]}%"></i><b style="left:${[4, 50, 96][i]}%">${y}</b>`).join("") +
-    `</div>` +
+      `<button type="button" data-theme="${th}" aria-pressed="${th === state.theme}">${esc(T("theme_" + th))}</button>`).join("") + `</div>` +
+    `<div class="mapcontrols">` +
+    `<label>${esc(T("year_label"))}<select id="map-year"></select></label>` +
+    `<label>${esc(T("classification_label"))}<select id="map-class">` +
+    `<option value="fixed">${esc(T("class_fixed"))}</option>` +
+    `<option value="quantile">${esc(T("class_quantile"))}</option>` +
+    `<option value="equal">${esc(T("class_equal"))}</option></select></label>` +
+    `<label>${esc(T("region_zoom"))}<select id="map-region">` +
+    `<option value="">${esc(T("all_regions"))}</option>` +
+    NAMES.regions.map(r =>
+      `<option value="${r.code}">${esc(regionName(r.code))}</option>`).join("") +
+    `</select></label>` +
+    `<button type="button" id="map-play">${esc(T("play_animation"))}</button>` +
+    `<button type="button" id="map-reset">${esc(T("reset_view"))}</button>` +
+    `<button type="button" id="map-download">${esc(T("download_map"))}</button>` +
+    `<button type="button" id="map-full">${esc(T("fullscreen"))}</button>` +
+    `<button type="button" id="map-share">${esc(T("share_url"))}</button>` +
+    `<span id="map-share-msg" role="status"></span></div>` +
+    `<div class="mapframe" id="mapframe"><svg id="natmap" role="group" aria-label="map"></svg></div>` +
     `<p class="mapcaption" id="mapcap"></p><div id="landing-twin"></div>` +
     `<div class="mapinds" id="mapinds" role="group" aria-label="${esc(T("map_indicator_label"))}"></div>` +
     `<div class="tasks">
        <a href="#q" id="task-profile"><b>${esc(T("task_profile"))}</b>${esc(T("task_profile_d"))}</a>
        <a href="plates.html?lang=${LANG}"><b>${esc(T("plates"))}</b>${esc(T("task_atlas_d"))}</a>
        <a href="rankings.html?lang=${LANG}"><b>${esc(T("rankings"))}</b>${esc(T("task_rankings_d"))}</a>
+       <a href="analysis.html?lang=${LANG}"><b>${esc(T("analysis_title"))}</b>${esc(T("hotspots_title"))} · ${esc(T("inequality_title"))}</a>
        <a href="data.html?lang=${LANG}"><b>${esc(T("task_data"))}</b>${esc(T("task_data_d"))}</a>
      </div>`;
   wireSearch($("q"), $("qbox"));
   $("task-profile").addEventListener("click", e => {
-    e.preventDefault(); $("q").focus(); window.scrollTo({top: 0, behavior: "smooth"});
+    e.preventDefault(); $("q").focus();
+    window.scrollTo({top: 0, behavior: "smooth"});
   });
+  /* Headlines: population-weighted PM2.5 (weights = population),
+     area-weighted permanent water share, median July temperature
+     normal (labelled median), total population. */
+  (async () => {
+    try {
+      const [pm, pop, water, area, temp] = await Promise.all(
+        ["pm25_exposure_population_weighted", "population_context",
+         "surface_water_permanent_share", "district_area_context",
+         "chelsa_temperature_july_1981_2010"].map(series));
+      const wmean = (vals, weights) => {
+        let a = 0, b = 0;
+        for (const [k, v] of vals) { const w = weights.get(k);
+          if (w) { a += v * w; b += w; } }
+        return b ? a / b : null;
+      };
+      const pmV = latestAll(pm), popV = latestAll(pop);
+      const cards = [
+        ["pm25_exposure_population_weighted", wmean(pmV, popV),
+         T("weighted_mean")],
+        ["surface_water_permanent_share",
+         wmean(latestAll(water), latestAll(area)), T("area_weighted_mean")],
+        ["chelsa_temperature_july_1981_2010",
+         median([...latestAll(temp).values()]), T("median_district")],
+        ["population_context",
+         [...popV.values()].reduce((a, b) => a + b, 0), ""],
+      ];
+      $("headlines").innerHTML = cards.map(([id, v, how]) => {
+        const m = meta(id);
+        return `<article class="headline-card"><div class="rname">${esc(indLabel(m))}` +
+          `<small>${esc(periodOf(m))}${how ? " · " + esc(how) : ""}</small></div>` +
+          `<div class="rval">${fmtInd(m, v)} <small>${esc(unitLabel(m))}</small></div>` +
+          `<a class="srclink" href="${sourcesUrl(id)}">${esc(T("source_method_link"))}</a></article>`;
+      }).join("");
+    } catch (e) { $("headlines").innerHTML = ""; }
+  })();
   async function showTheme(theme, indId) {
+    state.theme = theme;
     document.querySelectorAll("[data-theme]").forEach(b =>
       b.setAttribute("aria-pressed", String(b.dataset.theme === theme)));
-    const options = (REGISTRY.map_options || {})[theme] || [REGISTRY.map_indicator[theme]];
-    const m = meta(options.includes(indId) ? indId : REGISTRY.map_indicator[theme]);
+    const options = (REGISTRY.map_options || {})[theme] ||
+      [REGISTRY.map_indicator[theme]];
+    const m = meta(options.includes(indId || state.ind)
+      ? (indId || state.ind) : REGISTRY.map_indicator[theme]);
+    state.ind = m.id;
     $("mapinds").innerHTML = options.length > 1
       ? options.map(id => `<button type="button" data-mapind="${id}" aria-pressed="${id === m.id}">${esc(indLabel(meta(id)))}</button>`).join("")
       : "";
     $("mapinds").querySelectorAll("[data-mapind]").forEach(b =>
       b.addEventListener("click", () => showTheme(theme, b.dataset.mapind)));
-    const s = await series(m.id);           /* lazy per-theme series */
-    const scale = drawChoropleth($("natmap"), m, s, 980, 560);
+    const s = await series(m.id);
+    const years = seriesYears(s);
+    const yearSel = $("map-year");
+    yearSel.innerHTML = years.length ? years.map(y =>
+      `<option value="${y}">${y}</option>`).join("")
+      : `<option value="">${esc(periodOf(m))}</option>`;
+    yearSel.disabled = years.length < 2;
+    if (!years.map(String).includes(String(state.year)))
+      state.year = years[years.length - 1];
+    yearSel.value = state.year;
+    $("map-class").value = state.classification;
+    $("map-region").value = state.region;
+    const scale = drawChoropleth($("natmap"), m, s, 980, 560,
+      {year: state.year, classification: state.classification,
+       regionZoom: state.region || null});
     const pal = IND_PALETTES[m.id] || PALETTES[theme];
     $("mapcap").innerHTML =
-      `<b>${esc(indLabel(m))}</b>${periodOf(m) ? " · " + esc(periodOf(m)) : ""} · ` +
-      `<span class="legend">${fmtVal(scale.lo)} ` +
+      `<b>${esc(indLabel(m))}</b> · ${esc(state.year || periodOf(m))} · ` +
+      `<span class="legend">${fmtInd(m, scale.lo)} ` +
       pal.map(c => `<span class="sw" style="background:${c}"></span>`).join("") +
-      ` ${fmtVal(scale.hi)} ${esc(unitLabel(m))} · ` +
-      `<span class="sw" style="background:#d9d9d9"></span> ${esc(T("no_data"))}</span>` +
+      ` ${fmtInd(m, scale.hi)} ${esc(unitLabel(m))} · ` +
+      (scale.breaks.length ? esc(scale.breaks.map(b => fmtInd(m, b)).join(" / ")) + " · " : "") +
+      `<span class="sw nodata-sw"></span> ${esc(T("no_data"))}</span> ` +
+      `<a class="srclink" href="${sourcesUrl(m.id)}">${esc(T("source_method_link"))}</a>` +
       pointNote(m);
     $("landing-twin").innerHTML =
       tableTwinHtml(indLabel(m), twinRows(m, s), m, "landing-" + m.id);
+    const url = new URL(location.href);
+    url.searchParams.set("theme", theme);
+    url.searchParams.set("indicator", m.id);
+    if (state.year) url.searchParams.set("year", state.year);
+    url.searchParams.set("class", state.classification);
+    if (state.region) url.searchParams.set("region", state.region);
+    else url.searchParams.delete("region");
+    url.searchParams.set("lang", LANG);
+    history.replaceState(null, "", url);
   }
+  const redraw = () => showTheme(state.theme, state.ind);
+  $("map-year").addEventListener("change", e => {
+    state.year = e.target.value; redraw(); });
+  $("map-class").addEventListener("change", e => {
+    state.classification = e.target.value; redraw(); });
+  $("map-region").addEventListener("change", e => {
+    state.region = e.target.value; redraw(); });
+  $("map-play").addEventListener("click", async () => {
+    if (state.timer) { clearInterval(state.timer); state.timer = null;
+      $("map-play").textContent = T("play_animation"); return; }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const s = await series(state.ind), years = seriesYears(s);
+    if (years.length < 2) return;
+    $("map-play").textContent = T("pause_animation");
+    state.timer = setInterval(() => {
+      const i = years.map(String).indexOf(String(state.year));
+      state.year = years[(i + 1) % years.length]; redraw();
+    }, 1200);
+  });
+  $("map-reset").addEventListener("click", () => {
+    state.year = null; state.region = ""; state.classification = "fixed";
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    redraw();
+  });
+  $("map-download").addEventListener("click", () => {
+    const svg = $("natmap").cloneNode(true);
+    svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    const blob = new Blob([new XMLSerializer().serializeToString(svg)],
+      {type: "image/svg+xml"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ecoatlas-${state.ind}-${state.year}.svg`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("map-full").addEventListener("click", () => {
+    const el = $("mapframe");
+    if (el.requestFullscreen) el.requestFullscreen();
+  });
+  $("map-share").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(location.href);
+      $("map-share-msg").textContent = T("link_copied");
+    } catch (e) { $("map-share-msg").textContent = location.href; }
+  });
   document.querySelectorAll("[data-theme]").forEach(b =>
     b.addEventListener("click", () => showTheme(b.dataset.theme)));
-  await showTheme(qs.get("theme") && THEMES.includes(qs.get("theme"))
-    ? qs.get("theme") : "water");
+  await showTheme(state.theme, state.ind);
 }
 
 /* ---------- locator v5 (Ochiq Tuman contract, 2026-12-25) ----------
@@ -1777,7 +2061,7 @@ function gwChartSvg(gw) {
    summed). Best/worst wording only where direction is normative;
    climate/context/land-cover shares use highest/lowest. Missing
    values are excluded from ranking and counted, never zero. */
-const RANK_DIRECTION = DIRECTION_OVERRIDES;
+/* direction from registry */
 const rankDirection = directionOf;
 const rankableIndicators = () => REGISTRY.indicators.filter(m =>
   m.rankable !== false && !isCategorical(m) &&
@@ -1805,9 +2089,26 @@ async function rankings() {
     `<option value="">${esc(T("all_regions"))}</option>` +
     NAMES.regions.map(r =>
       `<option value="${r.code}">${esc(regionName(r.code))}</option>`).join("") +
-    `</select></label></div>` +
+    `</select></label>` +
+    `<label>${esc(T("ranking_mode"))}<select id="rank-mode">` +
+    `<option value="condition">${esc(T("rank_condition"))}</option>` +
+    `<option value="extremes">${esc(T("rank_extremes"))}</option>` +
+    `<option value="improvement">${esc(T("rank_improvement"))}</option>` +
+    `<option value="deterioration">${esc(T("rank_deterioration"))}</option>` +
+    `</select></label>` +
+    `<label>${esc(T("year_label"))}<select id="rank-year"></select></label>` +
+    `<label>${esc(T("evidence_quality"))}<select id="rank-quality">` +
+    `<option value="">${esc(T("all_regions"))}</option>` +
+    `<option value="high">${esc(T("conf_high"))}</option>` +
+    `<option value="medium">${esc(T("conf_medium"))}</option>` +
+    `<option value="low">${esc(T("conf_low"))}</option></select></label>` +
+    `<button type="button" id="rank-download">${esc(T("download_table"))}</button>` +
+    `</div>` +
     `<div id="rank-body" aria-live="polite"></div>`;
   const indSel = $("rank-ind"), regSel = $("rank-region");
+  const modeSel = $("rank-mode"), yearSel = $("rank-year"),
+        qualSel = $("rank-quality");
+  if (qs.get("mode")) modeSel.value = qs.get("mode");
   const startInd = qs.get("indicator");
   indSel.value = inds.some(m => m.id === startInd)
     ? startInd : "pm25_exposure_population_weighted";
@@ -1817,14 +2118,31 @@ async function rankings() {
   const groupName = codes => codes.map(districtName).join(" + ");
   function buildRows(m, s) {
     const dir = rankDirection(m);
+    const mode = modeSel.value;
+    const years = seriesYears(s);
+    /* Common comparable period: chosen year, else latest year with
+       coverage; never silently mix years. */
+    const year = years.map(String).includes(yearSel.value)
+      ? yearSel.value : years[years.length - 1];
+    const valsAt = y => valuesAt(s, y);
+    const cur = valsAt(year);
+    const baseYear = years[0];
+    const base = valsAt(baseYear);
     const out = GEO.features.map(f => {
       const group = f.properties.map_group, codes = group.split("+");
-      let value = null, when = "";
-      const direct = latest(s, group);
-      if (direct && typeof direct.value === "number") {
-        value = direct.value; when = direct.when;
+      let value = null, when = year || "";
+      const directVal = cur.get(group);
+      if (typeof directVal === "number") {
+        value = directVal;
+        if (mode === "improvement" || mode === "deterioration") {
+          const b = base.get(group);
+          value = typeof b === "number" && String(baseYear) !== String(year)
+            ? directVal - b : null;
+          when = `${baseYear}–${year}`;
+        }
       } else if (codes.length > 1) {
-        const parts = codes.map(c => latest(s, c));
+        const parts = codes.map(c => { const v = cur.get(c);
+          return typeof v === "number" ? {value: v, when: year} : null; });
         if (parts.every(x => x && typeof x.value === "number")) {
           /* Only population is additive across the combined group;
              other series publish the group value directly. */
@@ -1840,25 +2158,60 @@ async function rankings() {
     const ranked = out.filter(r => r.value != null);
     /* Rank 1 = best (normative) or highest (neutral); competition
        ranking, ties share a rank and the next rank skips. */
-    const better = dir === "higher_worse"
-      ? (a, b) => a - b : (a, b) => b - a;
+    const changeMode = mode === "improvement" || mode === "deterioration";
+    /* Improvement = movement in the preferable direction (normative
+       only); descriptive indicators rank change highest/lowest. */
+    let better = mode === "extremes" ? (a, b) => b - a
+      : changeMode
+        ? (dir === "higher_worse" ? (a, b) => a - b : (a, b) => b - a)
+        : dir === "higher_worse" ? (a, b) => a - b : (a, b) => b - a;
+    if (mode === "deterioration")
+      better = (a, b) => -better(a, b);
     const sorted = [...ranked].sort((a, b) =>
       better(a.value, b.value) || a.name.localeCompare(b.name));
+    /* Ties at reporting precision: minor modelled differences are
+       not implied significant. */
+    const rp = m.ranking_precision == null ? 2 : m.ranking_precision;
+    const rounded = v => Math.round(v * 10 ** rp) / 10 ** rp;
     sorted.forEach((r, i) => {
-      r.rank = i && r.value === sorted[i - 1].value
+      r.rank = i && rounded(r.value) === rounded(sorted[i - 1].value)
         ? sorted[i - 1].rank : i + 1;
     });
-    return {rows: out, ranked, sorted, dir};
+    /* Within-region ranks, separately labelled. */
+    const byRegion = {};
+    sorted.forEach(r => (byRegion[r.region] ||= []).push(r));
+    Object.values(byRegion).forEach(list => list.forEach((r, i) => {
+      r.regionRank = i && rounded(r.value) === rounded(list[i - 1].value)
+        ? list[i - 1].regionRank : i + 1;
+      r.regionN = list.length;
+    }));
+    return {rows: out, ranked, sorted, dir, year, mode};
   }
   const rowHtml = r => `<tr data-group="${esc(r.group)}">` +
     `<td class="num">${r.rank}</td>` +
     `<td><a href="${profileUrl(r.code)}">${esc(r.name)}</a></td>` +
     `<td>${esc(regionName(r.region))}</td>` +
     `<td class="num"><b>${fmtInd(metaCur, r.value)}</b> ` +
-    `<small>${esc(unitLabel(metaCur))}</small></td></tr>`;
+    `<small>${esc(unitLabel(metaCur))}</small></td>` +
+    `<td class="num" title="${esc(T("within_region_rank"))}">` +
+    `${r.regionRank || "—"}/${r.regionN || "—"}</td></tr>`;
   async function render() {
     const m = meta(indSel.value); metaCur = m;
     const s = await series(m.id);
+    const years = seriesYears(s);
+    const keepYear = yearSel.value;
+    yearSel.innerHTML = years.length ? years.map(y =>
+      `<option value="${y}">${y}</option>`).join("")
+      : `<option value="">${esc(periodOf(m))}</option>`;
+    yearSel.disabled = years.length < 2;
+    yearSel.value = years.map(String).includes(keepYear)
+      ? keepYear : years[years.length - 1];
+    if (qualSel.value && m.evidence_quality !== qualSel.value) {
+      $("rank-body").innerHTML = `<p class="note">${esc(indLabel(m))}: ` +
+        `${esc(T("evidence_quality"))} ${esc(T("conf_" + m.evidence_quality))}` +
+        `</p>`;
+      return;
+    }
     const built = buildRows(m, s); rows = built.rows;
     const region = regSel.value;
     const inRegion = r => !region || r.region === region;
@@ -1869,11 +2222,12 @@ async function rankings() {
     const topTitle = T(normative ? "best10" : "highest10");
     const botTitle = T(normative ? "worst10" : "lowest10");
     /* Top/bottom 10 rows, extended to include ties at the cut. */
-    const top = sorted.slice(0, 10);
+    const smallSample = sorted.length < 20;
+    const top = smallSample ? sorted : sorted.slice(0, 10);
     while (top.length < sorted.length &&
            sorted[top.length].value === top[top.length - 1].value)
       top.push(sorted[top.length]);
-    const bottom = sorted.slice(-10).reverse();
+    const bottom = smallSample ? [] : sorted.slice(-10).reverse();
     while (bottom.length < sorted.length &&
            sorted[sorted.length - bottom.length - 1].value ===
              bottom[bottom.length - 1].value)
@@ -1903,7 +2257,9 @@ async function rankings() {
       `${esc(T("ranked_count").replace("{n}", ranked.length)
         .replace("{total}", rows.filter(inRegion).length)
         .replace("{missing}", missing))} · ` +
-      `${esc(T(normative ? "direction_normative" : "direction_neutral"))}` +
+      `${esc(T(normative && modeSel.value !== "extremes" ? "direction_normative" : "direction_neutral"))}` +
+      ` · ${esc(T("common_period"))}: ${esc(built.year || periodOf(m))}` +
+      ` · ${esc(T("coverage_excluded"))}: ${ranked.length}/${rows.filter(inRegion).length}` +
       `${region ? " · " + esc(T("national_rank_note")) : ""}</p>` +
       noteLine(m) +
       `<div class="mapframe"><svg id="rankmap" role="group" ` +
@@ -1924,6 +2280,7 @@ async function rankings() {
       `<div class="tablewrap rank-full"><table><thead><tr>` +
       th("rank", T("rank_col"), true) + th("name", T("district")) +
       th("region", T("region")) + th("value", T("value_col"), true) +
+      `<th class="num">${esc(T("within_region_rank"))}</th>` +
       `</tr></thead><tbody>${tableRows.map(rowHtml).join("")}</tbody></table></div>` +
       `<p class="note">${esc(T("ties_note"))}</p>`;
     const scale = drawChoropleth($("rankmap"), m, s, 980, 560);
@@ -1954,9 +2311,246 @@ async function rankings() {
       tr.addEventListener("focusout", () => mark(false));
     });
   }
-  indSel.addEventListener("change", () => { sortKey = "rank"; sortDir = 1; render(); });
+  indSel.addEventListener("change", () => { sortKey = "rank"; sortDir = 1; yearSel.value = ""; render(); });
   regSel.addEventListener("change", render);
+  modeSel.addEventListener("change", render);
+  yearSel.addEventListener("change", render);
+  qualSel.addEventListener("change", render);
+  $("rank-download").addEventListener("click", () => {
+    const m = metaCur; if (!m) return;
+    const csv = "rank,district,region,value,unit,period,within_region_rank,source,licence\n" +
+      rows.filter(r => r.value != null).sort((a, b) => a.rank - b.rank)
+        .map(r => [r.rank, r.name, regionName(r.region), r.value,
+          unitLabel(m), r.when, `${r.regionRank}/${r.regionN}`,
+          sourceShort(m), m.licence || ""]
+          .map(x => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], {type: "text/csv;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ecoatlas-ranking-${m.id}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
   await render();
+}
+
+
+/* ---------- Phases 8/9/13: analysis (inequality, exposure,
+   hotspots, spatial clustering) + Phase 3 data status ---------- */
+const quantile = (sorted, f) => {
+  if (!sorted.length) return null;
+  const i = f * (sorted.length - 1), lo = Math.floor(i);
+  return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)]
+    - sorted[lo]) * (i - lo);
+};
+function inequalityStats(vals) {
+  const a = [...vals].filter(v => typeof v === "number")
+    .sort((x, y) => x - y);
+  if (a.length < 5) return null;
+  const mean = a.reduce((x, y) => x + y, 0) / a.length;
+  const sd = Math.sqrt(a.reduce((x, y) => x + (y - mean) ** 2, 0) / a.length);
+  const nonNeg = a[0] >= 0 && mean > 0;
+  let gini = null, theil = null;
+  if (nonNeg) {
+    let cum = 0;
+    a.forEach((v, i) => cum += (i + 1) * v);
+    gini = (2 * cum) / (a.length * a.reduce((x, y) => x + y, 0))
+      - (a.length + 1) / a.length;
+    theil = a.reduce((x, v) => v > 0
+      ? x + (v / mean) * Math.log(v / mean) : x, 0) / a.length;
+  }
+  return {n: a.length, mean, median: quantile(a, .5),
+    p10: quantile(a, .1), p25: quantile(a, .25), p75: quantile(a, .75),
+    p90: quantile(a, .9),
+    ratio: quantile(a, .1) > 0 ? quantile(a, .9) / quantile(a, .1) : null,
+    cv: mean ? sd / Math.abs(mean) : null, gini, theil};
+}
+function moransI(vals, adjacency) {
+  const keys = [...vals.keys()].filter(k => adjacency[k]);
+  const mean = keys.reduce((a, k) => a + vals.get(k), 0) / keys.length;
+  let num = 0, den = 0, W = 0;
+  for (const k of keys) {
+    den += (vals.get(k) - mean) ** 2;
+    for (const nb of adjacency[k]) if (vals.has(nb)) {
+      num += (vals.get(k) - mean) * (vals.get(nb) - mean); W++;
+    }
+  }
+  if (!den || !W) return null;
+  return {I: (keys.length / W) * num / den, n: keys.length,
+          expected: -1 / (keys.length - 1)};
+}
+async function analysis() {
+  renderChrome("analysis.html");
+  document.title = `${T("analysis_title")} — ${T("site_name")}`;
+  const eligible = REGISTRY.indicators.filter(m =>
+    m.rankable !== false && !isCategorical(m) &&
+    ["district_aggregated_grid", "district_measured", "feature_polygon"]
+      .includes(m.spatial_support));
+  const opts = eligible.map(m =>
+    `<option value="${esc(m.id)}">${esc(indLabel(m))}</option>`).join("");
+  const hotspotIds = ["pm25_exposure_population_weighted",
+    "soil_salinity_share_ece_gt4", "land_degradation_share_sdg1531",
+    "baseline_water_stress", "biodiversity_intactness_msa"]
+    .filter(id => meta(id));
+  $("app").innerHTML =
+    `<h1>${esc(T("analysis_title"))}</h1><div class="rule"></div>` +
+    `<section><h2>${esc(T("inequality_title"))}</h2>` +
+    `<div class="rank-controls"><label>${esc(T("indicator"))}` +
+    `<select id="an-ind">${opts}</select></label>` +
+    `<label>${esc(T("threshold_label"))}<input id="an-threshold" type="number" step="any"></label>` +
+    `<button type="button" id="an-download">${esc(T("download_table"))}</button></div>` +
+    `<div id="an-body" aria-live="polite"></div></section>` +
+    `<section><h2>${esc(T("hotspots_title"))}</h2>` +
+    `<p class="note">${esc(T("no_composite"))}. ${esc(T("missing_not_safe"))}.</p>` +
+    `<div class="rank-controls" id="hs-controls">` +
+    hotspotIds.map(id => `<label><input type="checkbox" data-hs="${id}" checked> ${esc(indLabel(meta(id)))}</label>`).join("") +
+    `<label>${esc(T("threshold_label"))}<select id="hs-type">` +
+    `<option value="relative">${esc(T("threshold_relative"))} (P75/P25)</option>` +
+    `<option value="absolute">${esc(T("threshold_absolute"))}</option></select></label>` +
+    `<button type="button" id="hs-download">${esc(T("download_table"))}</button></div>` +
+    `<div class="mapframe"><svg id="hs-map" role="group" aria-label="${esc(T("hotspots_title"))}"></svg></div>` +
+    `<div id="hs-body" aria-live="polite"></div></section>` +
+    `<section><h2>${esc(T("data_status_title"))}</h2><div id="ds-body"></div></section>`;
+  const indSel = $("an-ind");
+  indSel.value = "pm25_exposure_population_weighted";
+  let lastCsv = "";
+  async function renderInequality() {
+    const m = meta(indSel.value), s = await series(m.id);
+    const vals = latestAll(s);
+    const st = inequalityStats([...vals.values()]);
+    const pop = latestAll(await series("population_context"));
+    const area = latestAll(await series("district_area_context"));
+    const wmean = weights => { let a = 0, b = 0;
+      for (const [k, v] of vals) { const w = weights.get(k);
+        if (w) { a += v * w; b += w; } } return b ? a / b : null; };
+    const thrInput = $("an-threshold");
+    if (thrInput.value === "" && st)
+      thrInput.value = fmtNum(st.p75, m.reporting_precision)
+        .replace(/[^0-9.\-]/g, "");
+    const thr = parseFloat(thrInput.value);
+    let popAbove = 0, groupsAbove = 0;
+    if (!Number.isNaN(thr)) for (const [k, v] of vals)
+      if (v > thr) { groupsAbove++; popAbove += pop.get(k) || 0; }
+    const row = (k, v) => `<tr><td>${esc(k)}</td><td class="num">${v == null ? "—" : esc(v)}</td></tr>`;
+    const f = v => v == null ? null : fmtInd(m, v) + " " + unitLabel(m);
+    $("an-body").innerHTML =
+      `<p class="mapcaption">${esc(indLabel(m))} · ${esc(periodOf(m))} · ` +
+      `${esc(T("coverage_excluded"))}: ${vals.size}/205 · ` +
+      `<a class="srclink" href="${sourcesUrl(m.id)}">${esc(T("source_method_link"))}</a></p>` +
+      qualityDetailHtml(m) +
+      `<div class="tablewrap"><table><tbody>` +
+      row(T("weighted_mean"), f(wmean(pop))) +
+      row(T("area_weighted_mean"), f(wmean(area))) +
+      row("P10 / P25 / P50 / P75 / P90",
+        [st.p10, st.p25, st.p50 ?? st.median, st.p75, st.p90]
+          .map(v => fmtInd(m, v)).join(" / ")) +
+      row("P90/P10", st.ratio == null ? null : fmtNum(st.ratio, 2)) +
+      row("CV", st.cv == null ? null : fmtNum(st.cv, 3)) +
+      row(T("gini_label"), st.gini == null ? null : fmtNum(st.gini, 3)) +
+      row(T("theil_label"), st.theil == null ? null : fmtNum(st.theil, 3)) +
+      row(`${T("population_above")} (${fmtInd(m, thr)} ${unitLabel(m)})`,
+        `${fmtVal(popAbove)} · ${groupsAbove}/205`) +
+      `</tbody></table></div>` +
+      `<p class="note">${esc(T("not_individual_exposure"))}. ` +
+      `Gini/Theil: non-negative data only; signed/categorical excluded.</p>` +
+      `<div id="an-spatial"></div>`;
+    lastCsv = "district,value,unit,period\n" + [...vals.entries()]
+      .map(([k, v]) => `${k},${v},"${unitLabel(m)}","${periodOf(m)}"`).join("\n");
+    try {
+      const adj = (await loadJSON("data/spatial_adjacency.json")).adjacency;
+      const mi = moransI(vals, adj);
+      if (mi) $("an-spatial").innerHTML =
+        `<p class="note"><b>${esc(T("spatial_title"))}:</b> ` +
+        `${esc(T("moran_label"))} = ${fmtNum(mi.I, 3)} ` +
+        `(n=${mi.n}, E[I]=${fmtNum(mi.expected, 3)}; queen adjacency, ` +
+        `candidate geometry; descriptive clustering, permutation ` +
+        `significance not claimed).</p>`;
+    } catch (e) { /* spatial file optional */ }
+  }
+  indSel.addEventListener("change", () => {
+    $("an-threshold").value = ""; renderInequality(); });
+  $("an-threshold").addEventListener("change", renderInequality);
+  $("an-download").addEventListener("click", () => {
+    const blob = new Blob([lastCsv], {type: "text/csv;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ecoatlas-analysis-${indSel.value}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  /* Hotspots: count of exceeded conditions, missing shown, periods
+     listed per indicator, never a composite index/probability. */
+  let hsCsv = "";
+  async function renderHotspots() {
+    const chosen = [...document.querySelectorAll("[data-hs]:checked")]
+      .map(el => el.dataset.hs);
+    const type = $("hs-type").value;
+    const perInd = [];
+    for (const id of chosen) {
+      const m = meta(id), vals = latestAll(await series(id));
+      const sorted = [...vals.values()].sort((a, b) => a - b);
+      const worseHigh = directionOf(m) !== "higher_better";
+      const thr = type === "absolute" && id.startsWith("pm25") ? 5
+        : quantile(sorted, worseHigh ? .75 : .25);
+      perInd.push({m, vals, thr, worseHigh});
+    }
+    const counts = new Map(), missing = new Map();
+    for (const f of GEO.features) {
+      const g = f.properties.map_group;
+      let c = 0, miss = 0;
+      for (const {vals, thr, worseHigh} of perInd) {
+        const v = vals.get(g);
+        if (v == null) miss++;
+        else if (worseHigh ? v > thr : v < thr) c++;
+      }
+      counts.set(g, c); missing.set(g, miss);
+    }
+    const fakeMeta = {id: "hotspots", theme: "hazards", unit: "conditions",
+      spatial_support: "district_aggregated_grid", reporting_precision: 0};
+    drawChoropleth($("hs-map"), fakeMeta, {values: {}}, 980, 560,
+      {values: counts, classification: "equal"});
+    const rows = GEO.features.map(f => {
+      const g = f.properties.map_group, codes = g.split("+");
+      return {name: codes.map(districtName).join(" + "),
+        region: regionName(codes[0].slice(0, 4)),
+        count: counts.get(g), missing: missing.get(g)};
+    }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    hsCsv = "district,region,conditions_exceeded,missing_indicators,indicators,periods\n" +
+      rows.map(r => [r.name, r.region, r.count, r.missing,
+        perInd.map(x => x.m.id).join(";"),
+        perInd.map(x => periodOf(x.m)).join(";")]
+        .map(x => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
+    $("hs-body").innerHTML =
+      `<p class="mapcaption">${perInd.map(x =>
+        `${esc(indLabel(x.m))} (${esc(periodOf(x.m))}, ${x.worseHigh ? ">" : "<"} ${fmtInd(x.m, x.thr)} ${esc(unitLabel(x.m))})`)
+        .join(" · ")}</p>` +
+      `<div class="tablewrap"><table><thead><tr><th>${esc(T("district"))}</th>` +
+      `<th>${esc(T("region"))}</th><th class="num">${esc(T("conditions_exceeded"))}</th>` +
+      `<th class="num">${esc(T("no_data"))}</th></tr></thead><tbody>` +
+      rows.slice(0, 30).map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.region)}</td>` +
+        `<td class="num">${r.count}/${perInd.length}</td>` +
+        `<td class="num">${r.missing}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  }
+  document.querySelectorAll("[data-hs]").forEach(el =>
+    el.addEventListener("change", renderHotspots));
+  $("hs-type").addEventListener("change", renderHotspots);
+  $("hs-download").addEventListener("click", () => {
+    const blob = new Blob([hsCsv], {type: "text/csv;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "ecoatlas-hotspots.csv"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  /* Data status: coverage, latest period, type, quality, refresh. */
+  $("ds-body").innerHTML =
+    `<div class="tablewrap"><table><thead><tr><th>${esc(T("indicator"))}</th>` +
+    `<th>${esc(T("latest_period"))}</th><th>${esc(T("evidence_quality"))}</th>` +
+    `<th>${esc(T("refresh_status"))}</th></tr></thead><tbody>` +
+    REGISTRY.indicators.map(m => `<tr><td><a href="${sourcesUrl(m.id)}">${esc(indLabel(m))}</a></td>` +
+      `<td>${esc(periodOf(m))}</td><td>${esc(T("conf_" + (m.evidence_quality || "medium")))}</td>` +
+      `<td>${esc(m.dataset_type || "")} · ${esc(m.expected_update_frequency || "")}</td></tr>`)
+      .join("") + `</tbody></table></div>`;
+  await renderInequality();
+  await renderHotspots();
 }
 
 async function dataCentre() {
@@ -1992,7 +2586,9 @@ async function dataCentre() {
      "data/aqueduct_district_water_stress.json",
      "data/aral_area_published.csv", "data/aral_gsw_window.csv",
      "data/climate_hazards.json", "data/groundwater_g3p.json", "data/manifest.json",
-     "data/atlas/provenance.json", "data/atlas/qa_checks.json"]
+     "data/atlas/provenance.json", "data/atlas/qa_checks.json",
+     "data/source_manifest.json", "data/data_dictionary.json",
+     "data/geography_crosswalk.json", "data/spatial_adjacency.json"]
       .map(href => `<a href="${href}" download>${esc(href.split("/").pop())}</a>`).join(" · ") +
     `</p><p class="note">${esc(T("downloads_attribution_note"))}</p>` +
     `<section id="about"><h2>${esc(T("about"))}</h2>` +
@@ -2085,6 +2681,7 @@ window.OIApp = {
       if (kind === "aral") return aral();
       if (kind === "plates") return plates();
       if (kind === "rankings") return rankings();
+      if (kind === "analysis") return analysis();
       const soato = qs.get("soato") || qs.get("region") || "";
       const report = qs.get("report") === "analytical";
       if (/^\d{7}$/.test(soato) && districtObj(soato))
