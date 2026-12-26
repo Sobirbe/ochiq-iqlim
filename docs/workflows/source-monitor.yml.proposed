@@ -1,0 +1,258 @@
+# Source monitor — Ochiq EcoAtlas (PROPOSED, not yet active)
+#
+# To activate, the repository owner copies this file to
+# .github/workflows/source-monitor.yml and commits it to main.
+# See docs/SOURCE_MONITOR_WORKFLOW.md for exact steps. This proposed
+# copy lives under docs/ because the Muse GitHub App has no
+# Workflows permission and cannot create/update workflow files.
+#
+# What it does, weekly and on demand:
+#   1. Offline validation: manifest schema, manifest<->registry
+#      consistency, and series-file sha256 recomputation against
+#      data/source_manifest.json and data/manifest.json
+#      (revision/anomaly detection for the held copies).
+#   2. Online availability: HEAD (ranged-GET fallback, first byte
+#      only, body never stored) on every unique source URL, reporting
+#      status, redirects, ETag / Last-Modified / Content-Length.
+#   3. Uploads the full text + JSON reports as a run artifact.
+#   4. On failure, opens or updates one tracking issue.
+#
+# What it never does:
+#   - It never overwrites, downloads, or commits production data.
+#     scripts/check_sources.py is read-only and this workflow has
+#     contents: read, so it cannot push even if a step tried.
+#   - The published series stay "last known good retained" whatever
+#     the result. A candidate replacement is downloaded only by a
+#     person, into a quarantine directory outside the staged tree
+#     (work/quarantine/<id>/), validated and diffed against the last
+#     known good, and adopted only after human approval.
+#     See docs/DATA_MAINTENANCE.md ("Conditional download and
+#     quarantine").
+#
+# Exit-code meaning (from scripts/check_sources.py):
+#   0 pass (warnings allowed, e.g. 403/429 bot/rate limiting,
+#     indicators with no source URL, publisher "unknown")
+#   1 local validation failure (schema / checksum / coverage)
+#   2 online availability failure (unreachable, 404/410, 5xx)
+#
+# Honest limit: the manifest records no ETag / Last-Modified /
+# Content-Length baseline yet (last_checked is null), so the online
+# run reports current validators as a proposed baseline for a human
+# to record after review. It cannot yet prove an upstream source
+# changed. Local series checksums are a real baseline and are
+# enforced in both modes.
+
+name: Source monitor
+
+on:
+  schedule:
+    # Mondays 03:17 UTC = 08:17 in Tashkent (UTC+5). Odd minute to
+    # avoid the top-of-hour scheduling rush. Scheduled runs only
+    # execute from the default branch (main).
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "online = validation + URL availability; offline = validation/checksums only"
+        type: choice
+        options:
+          - online
+          - offline
+        default: online
+
+# Least privilege: read the repo, write issues. No contents write,
+# no Pages, no id-token. Production data cannot be changed by this
+# workflow.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: source-monitor
+  cancel-in-progress: false
+
+jobs:
+  check-sources:
+    name: Check sources (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # check_sources.py is standard-library only (see
+      # requirements.txt: checker needs only Python 3.12 stdlib),
+      # so no dependency install step and nothing to pin.
+      - name: Run source checks (validation, checksums, availability)
+        id: check
+        env:
+          # Empty on scheduled runs -> defaults to online below.
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -uo pipefail
+          mode="${MODE:-online}"
+          mkdir -p source-monitor-report
+          python3 --version
+
+          # 1. Offline: schema, registry consistency, sha256
+          #    revision/anomaly detection vs both manifests.
+          set +e
+          python3 scripts/check_sources.py --offline \
+            > source-monitor-report/offline.txt 2>&1
+          offline_code=$?
+          python3 scripts/check_sources.py --offline --json \
+            > source-monitor-report/offline.json 2>&1
+          set -e
+          cat source-monitor-report/offline.txt
+
+          # 2. Online: availability of every unique source URL.
+          #    Skipped in offline mode. The script re-runs offline
+          #    validation first and skips probing if that failed.
+          online_code="skipped"
+          if [ "$mode" = "online" ]; then
+            # Probe each URL once only (rate limits: a 429 is a hard
+            # stop for that provider in this run). Capture JSON and
+            # render the text report from it, rather than running
+            # the online check twice for text + JSON.
+            set +e
+            python3 scripts/check_sources.py --timeout 15 --json \
+              > source-monitor-report/online.json 2>&1
+            online_code=$?
+            set -e
+            python3 - source-monitor-report/online.json \
+              > source-monitor-report/online.txt <<'PYEOF' || cp source-monitor-report/online.json source-monitor-report/online.txt
+          import json, sys
+          r = json.load(open(sys.argv[1], encoding="utf-8"))
+          s = r.get("stats") or {}
+          print(f"source check ({r.get('mode')}): "
+                f"{s.get('indicators')} indicators, "
+                f"{s.get('unique_source_urls')} unique URLs, "
+                f"{s.get('without_source_urls')} without URL, "
+                f"{s.get('publisher_unknown')} publisher unknown, "
+                f"last_checked null for {s.get('last_checked_null')}")
+          for w in r.get("warnings") or []:
+              print(f"  warning: {w}")
+          for e in r.get("errors") or []:
+              print(f"  ERROR: {e}")
+          for f in r.get("online_failures") or []:
+              print(f"  UNAVAILABLE: {f}")
+          for u in r.get("url_results") or []:
+              line = f"  {u.get('status')} {u.get('method')} {u.get('url')}"
+              if u.get("etag"):
+                  line += f" etag={u['etag']}"
+              if u.get("last_modified"):
+                  line += f" last-modified={u['last_modified']}"
+              if u.get("error"):
+                  line += f" error={u['error']}"
+              print(line)
+          print("  no files written; last known good retained")
+          PYEOF
+            cat source-monitor-report/online.txt
+          fi
+
+          overall=0
+          if [ "$offline_code" -ne 0 ]; then overall="$offline_code"; fi
+          if [ "$online_code" != "skipped" ] && [ "$online_code" -ne 0 ]; then
+            overall="$online_code"
+          fi
+
+          {
+            echo "# Source monitor report"
+            echo
+            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "- Commit: ${{ github.sha }}"
+            echo "- Mode: $mode"
+            echo "- Offline validation exit code: $offline_code (1 = schema/checksum/coverage failure)"
+            echo "- Online availability exit code: $online_code (2 = unreachable, 404/410 or 5xx; 403/429 is a warning only)"
+            echo
+            echo "No files were written and no data was downloaded."
+            echo "Published series remain last known good retained."
+            echo "Any candidate replacement goes to quarantine"
+            echo "(work/quarantine/<id>/, outside the staged tree), is"
+            echo "validated and diffed, and is adopted only after human"
+            echo "approval. See docs/DATA_MAINTENANCE.md."
+            echo
+            echo "Full text and JSON reports are in the"
+            echo "source-monitor-report artifact of this run."
+          } > source-monitor-report/summary.md
+          cat source-monitor-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          echo "offline_code=$offline_code" >> "$GITHUB_OUTPUT"
+          echo "online_code=$online_code" >> "$GITHUB_OUTPUT"
+          echo "overall_code=$overall" >> "$GITHUB_OUTPUT"
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-monitor-report-${{ github.run_id }}
+          path: source-monitor-report/
+          if-no-files-found: error
+          retention-days: 90
+
+      # One tracking issue, updated rather than duplicated: search
+      # open issues for the exact title, comment if found, create
+      # otherwise. Runs only on failure; a passing run (warnings
+      # included) opens nothing.
+      - name: Open or update tracking issue on failure
+        if: steps.check.outputs.overall_code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OFFLINE_CODE: ${{ steps.check.outputs.offline_code }}
+          ONLINE_CODE: ${{ steps.check.outputs.online_code }}
+        run: |
+          set -euo pipefail
+          title="[source-monitor] Source check failing"
+          {
+            cat source-monitor-report/summary.md
+            echo
+            echo "## Offline report (validation / checksums)"
+            echo
+            echo '```text'
+            head -c 20000 source-monitor-report/offline.txt
+            echo '```'
+            if [ -f source-monitor-report/online.txt ]; then
+              echo
+              echo "## Online report (availability)"
+              echo
+              echo '```text'
+              head -c 20000 source-monitor-report/online.txt
+              echo '```'
+            fi
+            echo
+            echo "How to read this:"
+            echo "- Exit 1: a held series file no longer matches its"
+            echo "  manifest sha256, or manifest/registry drifted."
+            echo "  Investigate; do not just regenerate manifests."
+            echo "- Exit 2: a source URL is unreachable or gone"
+            echo "  (404/410/5xx). Find the successor location manually"
+            echo "  and verify it is the same dataset and licence."
+            echo "- Either way the published data is untouched and"
+            echo "  remains last known good retained. Candidate"
+            echo "  replacements go to quarantine first"
+            echo "  (docs/DATA_MAINTENANCE.md)."
+            echo
+            echo "Close this issue once the cause is reviewed and a"
+            echo "later run passes; the next failure will open a new one."
+          } > source-monitor-report/issue-body.md
+
+          existing="$(gh issue list --state open --limit 50 \
+            --search 'in:title "Source check failing"' \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
+          if [ -n "$existing" ]; then
+            echo "Updating existing issue #$existing"
+            gh issue comment "$existing" \
+              --body-file source-monitor-report/issue-body.md
+          else
+            echo "Opening new tracking issue"
+            gh issue create --title "$title" \
+              --body-file source-monitor-report/issue-body.md
+          fi
+
+      # Fail the run last, after the artifact and issue exist, so a
+      # red run in the Actions tab always means "look at the issue".
+      - name: Fail run if checks failed
+        if: steps.check.outputs.overall_code != '0'
+        run: |
+          echo "::error::Source check failed (offline=${{ steps.check.outputs.offline_code }}, online=${{ steps.check.outputs.online_code }}). See the tracking issue and the source-monitor-report artifact. Published data untouched; last known good retained."
+          exit 1

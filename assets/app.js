@@ -20,7 +20,7 @@ const LANG = window.OI.lang;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
   c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const BUILD = "1.0.0";  /* cache-busting, matches version.json */
+const BUILD = "1.1.0";  /* cache-busting, matches version.json */
 const LOCALES = {uz: "uz-Latn-UZ", "uz-Cyrl": "uz-Cyrl-UZ",
                  kaa: ["kaa", "uz-Latn-UZ"], ru: "ru-RU", en: "en-GB"};
 const fmt = new Intl.NumberFormat(LOCALES[LANG] || "en-GB",
@@ -301,6 +301,15 @@ function erf(x) { /* Abramowitz–Stegun 7.1.26 */
   return 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
     - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
 }
+/* v1.1: one tie key at documented ranking precision everywhere
+   (national/regional ranks, ties, top/bottom boundaries). A rounded
+   positive is never conflated with a true zero (permanent water:
+   20 obs <0.005% incl. 7 genuine zeros at ranking_precision 2). */
+function tieKey(v, rp) {
+  const r = Math.round(v * 10 ** rp) / 10 ** rp;
+  if (r === 0 && v !== 0) return v > 0 ? "0+" : "0-";
+  return String(r);
+}
 function trendStats(m, s, geoCode) {
   const pts = points(s, geoCode)
     .filter(p => /^\d{4}$/.test(String(p[0])) && typeof p[1] === "number")
@@ -318,10 +327,28 @@ function trendStats(m, s, geoCode) {
     relative: first[1] ? (last[1] - first[1]) / Math.abs(first[1]) : null,
     annualised: span ? (last[1] - first[1]) / span : null,
     slope: pts.length >= 5 ? theilSen(pts) : null,
-    mk: pts.length >= 10 ? mannKendall(pts) : null,
+    mk: pts.length >= 10 ? mannKendallAdj(pts) : null,
     min: Math.min(...vals), max: Math.max(...vals),
     median: median(vals), iqr: q(.75) - q(.25),
     recent: pts.length >= 3 ? last[1] - pts[pts.length - 3][1] : null};
+}
+/* v1.1: serial-dependence treatment — lag-1 autocorrelation of
+   Theil–Sen-detrended residuals; Mann–Kendall variance inflated by
+   (1+r1)/(1-r1) (effective-sample-size approximation, capped ×4)
+   when r1>0. Reported, never hidden. */
+function mannKendallAdj(pts) {
+  const mk = mannKendall(pts); if (!mk) return null;
+  const slope = theilSen(pts) || 0;
+  const res = pts.map(p => p[1] - slope * p[0]);
+  const mean = res.reduce((a, b) => a + b, 0) / res.length;
+  let num = 0, den = 0;
+  res.forEach((r, i) => { den += (r - mean) ** 2;
+    if (i) num += (r - mean) * (res[i - 1] - mean); });
+  const r1 = den ? num / den : 0;
+  const factor = r1 > 0 ? Math.min(4, (1 + r1) / (1 - r1)) : 1;
+  const z = mk.z / Math.sqrt(factor);
+  const p = 2 * (1 - 0.5 * (1 + erf(Math.abs(z) / Math.SQRT2)));
+  return {...mk, z, p, r1, factor};
 }
 function trendChip(m, s, geoCode) {
   if (isCategorical(m) || m.trend_eligible === false)
@@ -347,7 +374,8 @@ function trendDetailHtml(m, s, geoCode) {
     [T("endpoint_change"), fmtChange(m, st.endpoint, st.first[1])],
     ...(st.slope != null ? [[T("trend_slope"),
       fmtNum(st.slope, 3) + " " + unitLabel(m)]] : []),
-    ...(st.mk ? [["Mann–Kendall p", fmtNum(st.mk.p, 3)]] : []),
+    ...(st.mk ? [["Mann–Kendall p", fmtNum(st.mk.p, 3) +
+      (st.mk.r1 != null ? ` (r1=${fmtNum(st.mk.r1, 2)})` : "")]] : []),
     ["min–max", `${fmtInd(m, st.min)}–${fmtInd(m, st.max)}`],
     [T("median_district").split(" ")[0], fmtInd(m, st.median)],
     ["IQR", fmtNum(st.iqr, m.reporting_precision)],
@@ -699,7 +727,9 @@ function drawChoropleth(svg, m, s, w = 860, h = 500, opts = {}) {
     const d = pathFor(f.geometry, proj);
     paths.push({group: f.properties.map_group, d});
     const name = regional ? regionName(key) : codes.map(districtName).join(" + ");
-    html += `<path class="district${v == null ? " nodata" : ""}" data-code="${codes[0]}" data-group="${f.properties.map_group}" d="${d}" style="fill:${scale.of(v)}"><title>${esc(name)}: ${v == null ? esc(T("no_data")) : fmtInd(m, v) + " " + esc(unitLabel(m))}</title></path>`;
+    const inc = opts.incomplete && opts.incomplete.has(f.properties.map_group);
+    const ttl = opts.titles && opts.titles.get(f.properties.map_group);
+    html += `<path class="district${v == null ? " nodata" : ""}${inc ? " incomplete" : ""}" data-code="${codes[0]}" data-group="${f.properties.map_group}" d="${d}" style="fill:${scale.of(v)}"><title>${esc(ttl || (name + ": " + (v == null ? T("no_data") : fmtInd(m, v) + " " + unitLabel(m))))}</title></path>`;
   }
   svg.innerHTML = html + aralSvg(proj) +
     regionBorderOverlay(paths, w, h, "choro" + Math.random().toString(36).slice(2, 7), 1.7);
@@ -912,11 +942,18 @@ async function landing() {
     `</select></label>` +
     `<button type="button" id="map-play">${esc(T("play_animation"))}</button>` +
     `<button type="button" id="map-reset">${esc(T("reset_view"))}</button>` +
+    `<label>${esc(T("compare_year"))}<select id="map-year2">` +
+    `<option value="">—</option></select></label>` +
     `<button type="button" id="map-download">${esc(T("download_map"))}</button>` +
+    `<button type="button" id="map-download-png">${esc(T("download_png"))}</button>` +
     `<button type="button" id="map-full">${esc(T("fullscreen"))}</button>` +
     `<button type="button" id="map-share">${esc(T("share_url"))}</button>` +
     `<span id="map-share-msg" role="status"></span></div>` +
-    `<div class="mapframe" id="mapframe"><svg id="natmap" role="group" aria-label="map"></svg></div>` +
+    `<div class="map-pair" id="map-pair">` +
+    `<figure><figcaption id="mapcap-a"></figcaption>` +
+    `<div class="mapframe" id="mapframe"><svg id="natmap" role="group" aria-label="map"></svg></div></figure>` +
+    `<figure id="map-fig-b" hidden><figcaption id="mapcap-b"></figcaption>` +
+    `<div class="mapframe"><svg id="natmap2" role="group" aria-label="map"></svg></div></figure></div>` +
     `<p class="mapcaption" id="mapcap"></p><div id="landing-twin"></div>` +
     `<div class="mapinds" id="mapinds" role="group" aria-label="${esc(T("map_indicator_label"))}"></div>` +
     `<div class="tasks">
@@ -990,11 +1027,41 @@ async function landing() {
     if (!years.map(String).includes(String(state.year)))
       state.year = years[years.length - 1];
     yearSel.value = state.year;
+    const year2Sel = $("map-year2"), keep2 = year2Sel.value;
+    year2Sel.innerHTML = `<option value="">—</option>` + years.map(y =>
+      `<option value="${y}">${y}</option>`).join("");
+    year2Sel.value = years.map(String).includes(keep2) ? keep2 : "";
+    year2Sel.disabled = years.length < 2;
+    state.year2 = year2Sel.value || null;
     $("map-class").value = state.classification;
     $("map-region").value = state.region;
     const scale = drawChoropleth($("natmap"), m, s, 980, 560,
       {year: state.year, classification: state.classification,
        regionZoom: state.region || null});
+    /* v1.1 side-by-side: identical classification + fixed all-years
+       scale, same region zoom; hover highlights both panels. */
+    $("mapcap-a").textContent = String(state.year || periodOf(m));
+    const figB = $("map-fig-b");
+    if (state.year2 && String(state.year2) !== String(state.year)) {
+      figB.hidden = false;
+      $("mapcap-b").textContent = String(state.year2);
+      drawChoropleth($("natmap2"), m, s, 980, 560,
+        {year: state.year2, classification: "fixed",
+         regionZoom: state.region || null});
+      drawChoropleth($("natmap"), m, s, 980, 560,
+        {year: state.year, classification: "fixed",
+         regionZoom: state.region || null});
+      for (const svg of [$("natmap"), $("natmap2")])
+        svg.querySelectorAll("path.district").forEach(path => {
+          const sync = on => document.querySelectorAll(
+            `#map-pair path[data-group="${CSS.escape(path.dataset.group)}"]`)
+            .forEach(q => q.classList.toggle("rank-hover", on));
+          path.addEventListener("mouseenter", () => sync(true));
+          path.addEventListener("mouseleave", () => sync(false));
+          path.addEventListener("focus", () => sync(true));
+          path.addEventListener("blur", () => sync(false));
+        });
+    } else figB.hidden = true;
     const pal = IND_PALETTES[m.id] || PALETTES[theme];
     $("mapcap").innerHTML =
       `<b>${esc(indLabel(m))}</b> · ${esc(state.year || periodOf(m))} · ` +
@@ -1020,6 +1087,7 @@ async function landing() {
   const redraw = () => showTheme(state.theme, state.ind);
   $("map-year").addEventListener("change", e => {
     state.year = e.target.value; redraw(); });
+  $("map-year2").addEventListener("change", redraw);
   $("map-class").addEventListener("change", e => {
     state.classification = e.target.value; redraw(); });
   $("map-region").addEventListener("change", e => {
@@ -1041,15 +1109,49 @@ async function landing() {
     if (state.timer) { clearInterval(state.timer); state.timer = null; }
     redraw();
   });
-  $("map-download").addEventListener("click", () => {
+  async function exportSvg() {
+    const m = meta(state.ind);
     const svg = $("natmap").cloneNode(true);
     svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    const blob = new Blob([new XMLSerializer().serializeToString(svg)],
+    svg.setAttribute("viewBox", "0 0 980 660");
+    const cap = document.createElementNS(
+      "http://www.w3.org/2000/svg", "text");
+    cap.setAttribute("x", "490"); cap.setAttribute("y", "600");
+    cap.setAttribute("text-anchor", "middle");
+    cap.setAttribute("font-size", "22");
+    cap.textContent = `${indLabel(m)} · ${state.year || periodOf(m)} · ` +
+      `${unitLabel(m)}`;
+    const att = cap.cloneNode(); att.setAttribute("y", "635");
+    att.setAttribute("font-size", "16");
+    att.textContent = `Ochiq EcoAtlas · ${sourceShort(m)} · ` +
+      `${m.licence || ""}`;
+    svg.append(cap, att);
+    return new XMLSerializer().serializeToString(svg);
+  }
+  $("map-download").addEventListener("click", async () => {
+    const blob = new Blob([await exportSvg()],
       {type: "image/svg+xml"});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `ecoatlas-${state.ind}-${state.year}.svg`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("map-download-png").addEventListener("click", async () => {
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8," +
+      encodeURIComponent(await exportSvg());
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 2940; canvas.height = 1980; /* 3x hi-res */
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 2940, 1980);
+    ctx.drawImage(img, 0, 0, 2940, 1980);
+    canvas.toBlob(blob => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ecoatlas-${state.ind}-${state.year}.png`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, "image/png");
   });
   $("map-full").addEventListener("click", () => {
     const el = $("mapframe");
@@ -2172,16 +2274,15 @@ async function rankings() {
     /* Ties at reporting precision: minor modelled differences are
        not implied significant. */
     const rp = m.ranking_precision == null ? 2 : m.ranking_precision;
-    const rounded = v => Math.round(v * 10 ** rp) / 10 ** rp;
     sorted.forEach((r, i) => {
-      r.rank = i && rounded(r.value) === rounded(sorted[i - 1].value)
+      r.rank = i && tieKey(r.value, rp) === tieKey(sorted[i - 1].value, rp)
         ? sorted[i - 1].rank : i + 1;
     });
     /* Within-region ranks, separately labelled. */
     const byRegion = {};
     sorted.forEach(r => (byRegion[r.region] ||= []).push(r));
     Object.values(byRegion).forEach(list => list.forEach((r, i) => {
-      r.regionRank = i && rounded(r.value) === rounded(list[i - 1].value)
+      r.regionRank = i && tieKey(r.value, rp) === tieKey(list[i - 1].value, rp)
         ? list[i - 1].regionRank : i + 1;
       r.regionN = list.length;
     }));
@@ -2221,16 +2322,24 @@ async function rankings() {
     const normative = built.dir !== "neutral";
     const topTitle = T(normative ? "best10" : "highest10");
     const botTitle = T(normative ? "worst10" : "lowest10");
-    /* Top/bottom 10 rows, extended to include ties at the cut. */
+    /* Top/bottom 10, extended for ties at the SAME documented
+       ranking precision as ranks (v1.1); lists never overlap —
+       bottom extension stops before any top-list group. */
+    const rp2 = m.ranking_precision == null ? 2 : m.ranking_precision;
     const smallSample = sorted.length < 20;
-    const top = smallSample ? sorted : sorted.slice(0, 10);
-    while (top.length < sorted.length &&
-           sorted[top.length].value === top[top.length - 1].value)
+    const top = smallSample ? [...sorted] : sorted.slice(0, 10);
+    while (!smallSample && top.length < sorted.length &&
+           tieKey(sorted[top.length].value, rp2) ===
+             tieKey(top[top.length - 1].value, rp2))
       top.push(sorted[top.length]);
-    const bottom = smallSample ? [] : sorted.slice(-10).reverse();
-    while (bottom.length < sorted.length &&
-           sorted[sorted.length - bottom.length - 1].value ===
-             bottom[bottom.length - 1].value)
+    const topGroups = new Set(top.map(r => r.group));
+    const bottom = smallSample ? []
+      : sorted.slice(-10).filter(r => !topGroups.has(r.group)).reverse();
+    while (bottom.length &&
+           sorted.length - bottom.length - 1 >= 0 &&
+           !topGroups.has(sorted[sorted.length - bottom.length - 1].group) &&
+           tieKey(sorted[sorted.length - bottom.length - 1].value, rp2) ===
+             tieKey(bottom[bottom.length - 1].value, rp2))
       bottom.push(sorted[sorted.length - bottom.length - 1]);
     const url = new URL(location.href);
     url.searchParams.set("indicator", m.id);
@@ -2342,13 +2451,25 @@ const quantile = (sorted, f) => {
   return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)]
     - sorted[lo]) * (i - lo);
 };
-function inequalityStats(vals) {
+/* v1.1: inequality eligibility by measurement scale, not positivity.
+   Gini/Theil/CV/P90-P10 require a ratio scale with a true zero.
+   Temperatures (°C), scores, bounded MSA, elevation (arbitrary
+   datum) and categorical data are interval/ordinal — excluded even
+   when all observed values happen to be positive. */
+function inequalityEligible(m) {
+  const u = (m.unit || "").toLowerCase();
+  if (isCategorical(m)) return false;
+  if (/°c|score|msa|index|above sea level|category|class/.test(u))
+    return false;
+  return /%|µg|mm|km2|km²|days|hectare|m³|people|population|tonne|mg/.test(u);
+}
+function inequalityStats(vals, eligible = true) {
   const a = [...vals].filter(v => typeof v === "number")
     .sort((x, y) => x - y);
   if (a.length < 5) return null;
   const mean = a.reduce((x, y) => x + y, 0) / a.length;
   const sd = Math.sqrt(a.reduce((x, y) => x + (y - mean) ** 2, 0) / a.length);
-  const nonNeg = a[0] >= 0 && mean > 0;
+  const nonNeg = eligible && a[0] >= 0 && mean > 0;
   let gini = null, theil = null;
   if (nonNeg) {
     let cum = 0;
@@ -2361,8 +2482,9 @@ function inequalityStats(vals) {
   return {n: a.length, mean, median: quantile(a, .5),
     p10: quantile(a, .1), p25: quantile(a, .25), p75: quantile(a, .75),
     p90: quantile(a, .9),
-    ratio: quantile(a, .1) > 0 ? quantile(a, .9) / quantile(a, .1) : null,
-    cv: mean ? sd / Math.abs(mean) : null, gini, theil};
+    ratio: eligible && quantile(a, .1) > 0
+      ? quantile(a, .9) / quantile(a, .1) : null,
+    cv: eligible && mean ? sd / Math.abs(mean) : null, gini, theil};
 }
 function moransI(vals, adjacency) {
   const keys = [...vals.keys()].filter(k => adjacency[k]);
@@ -2377,6 +2499,79 @@ function moransI(vals, adjacency) {
   if (!den || !W) return null;
   return {I: (keys.length / W) * num / den, n: keys.length,
           expected: -1 / (keys.length - 1)};
+}
+/* v1.1 spatial inference: seeded permutation (999, mulberry32 seed
+   20261226, reproducible), Local Moran + Getis-Ord Gi* with
+   Benjamini–Hochberg FDR; isolated geographies excluded & counted. */
+function mulberry32(seed) { return function() {
+  seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function bhFdr(pvals) {
+  const idx = pvals.map((p, i) => [p, i]).sort((a, b) => a[0] - b[0]);
+  const q = new Array(pvals.length); let prev = 1;
+  for (let i = idx.length - 1; i >= 0; i--) {
+    prev = Math.min(prev, idx[i][0] * idx.length / (i + 1));
+    q[idx[i][1]] = prev; }
+  return q;
+}
+function spatialInference(vals, adjacency) {
+  const keys = [...vals.keys()].filter(k => adjacency[k]);
+  const isolated = [...vals.keys()].filter(k =>
+    !adjacency[k] || !adjacency[k].some(nb => vals.has(nb))).length;
+  const x = keys.map(k => vals.get(k));
+  const n = x.length, mean = x.reduce((a, b) => a + b, 0) / n;
+  const sd = Math.sqrt(x.reduce((a, v) => a + (v - mean) ** 2, 0) / n);
+  if (!sd || n < 10) return null;
+  const z = x.map(v => (v - mean) / sd);
+  const pos = new Map(keys.map((k, i) => [k, i]));
+  const nbrs = keys.map(k => adjacency[k]
+    .filter(nb => pos.has(nb)).map(nb => pos.get(nb)));
+  const moranOf = zz => { let num = 0, W = 0;
+    zz.forEach((v, i) => nbrs[i].forEach(j => { num += v * zz[j]; W++; }));
+    return W ? (n / W) * num / zz.reduce((a, v) => a + v * v, 0) : 0; };
+  const I = moranOf(z);
+  const rng = mulberry32(20261226); let ge = 0; const P = 999;
+  for (let t = 0; t < P; t++) {
+    const zz = [...z];
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [zz[i], zz[j]] = [zz[j], zz[i]]; }
+    if (Math.abs(moranOf(zz)) >= Math.abs(I)) ge++;
+  }
+  const pGlobal = (ge + 1) / (P + 1);
+  /* Local Moran (conditional permutation, same seed stream) + Gi*. */
+  const local = [], gi = [];
+  const sumX = x.reduce((a, b) => a + b, 0);
+  keys.forEach((k, i) => {
+    const lag = nbrs[i].reduce((a, j) => a + z[j], 0);
+    const Ii = z[i] * lag;
+    let cnt = 0;
+    for (let t = 0; t < 199; t++) {
+      const pool = z.filter((_, j) => j !== i);
+      let l = 0;
+      for (let q = 0; q < nbrs[i].length; q++)
+        l += pool.splice(Math.floor(rng() * pool.length), 1)[0];
+      if (Math.abs(z[i] * l) >= Math.abs(Ii)) cnt++;
+    }
+    local.push({k, Ii, lag, zi: z[i], p: (cnt + 1) / 200});
+    const w = [i, ...nbrs[i]];
+    const sw = w.reduce((a, j) => a + x[j], 0);
+    const denom = sd * Math.sqrt((n * w.length - w.length ** 2) / (n - 1));
+    gi.push({k, g: denom ? (sw - mean * w.length) / denom : 0});
+  });
+  const q = bhFdr(local.map(d => d.p));
+  local.forEach((d, i) => d.q = q[i]);
+  const sig = local.filter(d => d.q < 0.05);
+  const quad = d => d.zi > 0 ? (d.lag > 0 ? "HH" : "HL")
+                             : (d.lag > 0 ? "LH" : "LL");
+  const counts = {HH: 0, LL: 0, HL: 0, LH: 0};
+  sig.forEach(d => counts[quad(d)]++);
+  return {I, pGlobal, n, isolated, counts,
+    giHot: gi.filter(d => d.g > 1.96).length,
+    giCold: gi.filter(d => d.g < -1.96).length,
+    expected: -1 / (n - 1)};
 }
 async function analysis() {
   renderChrome("analysis.html");
@@ -2406,6 +2601,10 @@ async function analysis() {
     `<label>${esc(T("threshold_label"))}<select id="hs-type">` +
     `<option value="relative">${esc(T("threshold_relative"))} (P75/P25)</option>` +
     `<option value="absolute">${esc(T("threshold_absolute"))}</option></select></label>` +
+    `<label>${esc(T("period_compat"))}<select id="hs-mode">` +
+    `<option value="contemporary">${esc(T("contemporary_conditions"))}</option>` +
+    `<option value="structural">${esc(T("structural_vulnerability"))}</option>` +
+    `<option value="all">${esc(T("all_periods_mixed"))}</option></select></label>` +
     `<button type="button" id="hs-download">${esc(T("download_table"))}</button></div>` +
     `<div class="mapframe"><svg id="hs-map" role="group" aria-label="${esc(T("hotspots_title"))}"></svg></div>` +
     `<div id="hs-body" aria-live="polite"></div></section>` +
@@ -2416,7 +2615,7 @@ async function analysis() {
   async function renderInequality() {
     const m = meta(indSel.value), s = await series(m.id);
     const vals = latestAll(s);
-    const st = inequalityStats([...vals.values()]);
+    const st = inequalityStats([...vals.values()], inequalityEligible(m));
     const pop = latestAll(await series("population_context"));
     const area = latestAll(await series("district_area_context"));
     const wmean = weights => { let a = 0, b = 0;
@@ -2451,19 +2650,25 @@ async function analysis() {
         `${fmtVal(popAbove)} · ${groupsAbove}/205`) +
       `</tbody></table></div>` +
       `<p class="note">${esc(T("not_individual_exposure"))}. ` +
-      `Gini/Theil: non-negative data only; signed/categorical excluded.</p>` +
+      (inequalityEligible(m)
+        ? `Gini/Theil/CV/P90÷P10: ratio-scale indicator.`
+        : esc(T("inequality_ineligible"))) + `</p>` +
       `<div id="an-spatial"></div>`;
     lastCsv = "district,value,unit,period\n" + [...vals.entries()]
       .map(([k, v]) => `${k},${v},"${unitLabel(m)}","${periodOf(m)}"`).join("\n");
     try {
       const adj = (await loadJSON("data/spatial_adjacency.json")).adjacency;
-      const mi = moransI(vals, adj);
+      const mi = spatialInference(vals, adj);
       if (mi) $("an-spatial").innerHTML =
         `<p class="note"><b>${esc(T("spatial_title"))}:</b> ` +
         `${esc(T("moran_label"))} = ${fmtNum(mi.I, 3)} ` +
-        `(n=${mi.n}, E[I]=${fmtNum(mi.expected, 3)}; queen adjacency, ` +
-        `candidate geometry; descriptive clustering, permutation ` +
-        `significance not claimed).</p>`;
+        `(n=${mi.n}, E[I]=${fmtNum(mi.expected, 3)}, permutation ` +
+        `p=${fmtNum(mi.pGlobal, 3)}, 999 permutations, seed 20261226; ` +
+        `queen adjacency, candidate geometry; isolated excluded: ` +
+        `${mi.isolated}). Local Moran (BH-FDR q&lt;0.05): ` +
+        `HH ${mi.counts.HH} · LL ${mi.counts.LL} · HL ${mi.counts.HL} · ` +
+        `LH ${mi.counts.LH}. Gi* hot ${mi.giHot} · cold ${mi.giCold} ` +
+        `(|z|&gt;1.96, unadjusted).</p>`;
     } catch (e) { /* spatial file optional */ }
   }
   indSel.addEventListener("change", () => {
@@ -2479,10 +2684,37 @@ async function analysis() {
   /* Hotspots: count of exceeded conditions, missing shown, periods
      listed per indicator, never a composite index/probability. */
   let hsCsv = "";
+  /* v1.1 P0: unavailable never contributes implicit zero risk.
+     Per geography: exceeded / assessed / unavailable / coverage %.
+     All-missing renders No Data; none selected disables calculation;
+     incomplete coverage is visually distinct (hatched outline).
+     Period modes separate contemporary conditions (period end
+     >=2023) from historical structural vulnerability. */
+  const periodEnd = m => {
+    const yrs = String(periodOf(m) || m.period || "")
+      .match(/\d{4}/g);
+    return yrs ? Math.max(...yrs.map(Number)) : null; };
+  let hsToken = 0;
   async function renderHotspots() {
-    const chosen = [...document.querySelectorAll("[data-hs]:checked")]
+    const token = ++hsToken;
+    const mode = $("hs-mode").value;
+    let chosen = [...document.querySelectorAll("[data-hs]:checked")]
       .map(el => el.dataset.hs);
+    const excludedByMode = [];
+    if (mode !== "all") chosen = chosen.filter(id => {
+      const end = periodEnd(meta(id));
+      const contemporary = end != null && end >= 2023;
+      const keep = mode === "contemporary" ? contemporary : !contemporary;
+      if (!keep) excludedByMode.push(id);
+      return keep; });
     const type = $("hs-type").value;
+    $("hs-download").disabled = !chosen.length;
+    if (!chosen.length) {
+      $("hs-map").innerHTML = "";
+      $("hs-body").innerHTML =
+        `<p class="note">${esc(T("select_indicator_first"))}</p>`;
+      hsCsv = ""; return;
+    }
     const perInd = [];
     for (const id of chosen) {
       const m = meta(id), vals = latestAll(await series(id));
@@ -2490,49 +2722,88 @@ async function analysis() {
       const worseHigh = directionOf(m) !== "higher_better";
       const thr = type === "absolute" && id.startsWith("pm25") ? 5
         : quantile(sorted, worseHigh ? .75 : .25);
-      perInd.push({m, vals, thr, worseHigh});
+      perInd.push({m, vals, thr, worseHigh, end: periodEnd(m)});
     }
-    const counts = new Map(), missing = new Map();
+    if (token !== hsToken) return; /* stale render */
+    const stats = new Map();
     for (const f of GEO.features) {
       const g = f.properties.map_group;
-      let c = 0, miss = 0;
+      let exceeded = 0, assessed = 0;
       for (const {vals, thr, worseHigh} of perInd) {
         const v = vals.get(g);
-        if (v == null) miss++;
-        else if (worseHigh ? v > thr : v < thr) c++;
+        if (v == null) continue;
+        assessed++;
+        if (worseHigh ? v > thr : v < thr) exceeded++;
       }
-      counts.set(g, c); missing.set(g, miss);
+      stats.set(g, {exceeded, assessed,
+        unavailable: perInd.length - assessed,
+        coverage: perInd.length ? 100 * assessed / perInd.length : 0});
     }
+    const counts = new Map([...stats].filter(([, v]) => v.assessed > 0)
+      .map(([g, v]) => [g, v.exceeded]));
+    const incomplete = new Set([...stats]
+      .filter(([, v]) => v.assessed > 0 && v.unavailable > 0)
+      .map(([g]) => g));
+    const titles = new Map(GEO.features.map(f => {
+      const g = f.properties.map_group, st = stats.get(g);
+      const name = g.split("+").map(districtName).join(" + ");
+      return [g, st.assessed
+        ? `${name}: ${T("conditions_exceeded")} ${st.exceeded} · ` +
+          `${T("conditions_assessed")} ${st.assessed} · ` +
+          `${T("conditions_unavailable")} ${st.unavailable} · ` +
+          `${T("coverage_pct")} ${Math.round(st.coverage)}%`
+        : `${name}: ${T("no_data")}`]; }));
     const fakeMeta = {id: "hotspots", theme: "hazards", unit: "conditions",
       spatial_support: "district_aggregated_grid", reporting_precision: 0};
     drawChoropleth($("hs-map"), fakeMeta, {values: {}}, 980, 560,
-      {values: counts, classification: "equal"});
+      {values: counts, classification: "equal", incomplete, titles});
     const rows = GEO.features.map(f => {
       const g = f.properties.map_group, codes = g.split("+");
       return {name: codes.map(districtName).join(" + "),
-        region: regionName(codes[0].slice(0, 4)),
-        count: counts.get(g), missing: missing.get(g)};
-    }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-    hsCsv = "district,region,conditions_exceeded,missing_indicators,indicators,periods\n" +
-      rows.map(r => [r.name, r.region, r.count, r.missing,
+        region: regionName(codes[0].slice(0, 4)), ...stats.get(g)};
+    }).sort((a, b) => (b.assessed ? b.exceeded : -1) -
+      (a.assessed ? a.exceeded : -1) || a.name.localeCompare(b.name));
+    hsCsv = "district,region,conditions_exceeded,conditions_assessed," +
+      "conditions_unavailable,coverage_pct,indicators,reference_periods,period_mode\n" +
+      rows.map(r => [r.name, r.region,
+        r.assessed ? r.exceeded : "", r.assessed, r.unavailable,
+        Math.round(r.coverage),
         perInd.map(x => x.m.id).join(";"),
-        perInd.map(x => periodOf(x.m)).join(";")]
+        perInd.map(x => periodOf(x.m)).join(";"), mode]
         .map(x => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const compat = perInd.map(x =>
+      `${esc(indLabel(x.m))} (${esc(periodOf(x.m))} · ` +
+      `${esc(T(x.end >= 2023 ? "contemporary_conditions"
+                             : "structural_vulnerability"))}, ` +
+      `${x.worseHigh ? ">" : "<"} ${fmtInd(x.m, x.thr)} ` +
+      `${esc(unitLabel(x.m))})`).join(" · ");
     $("hs-body").innerHTML =
-      `<p class="mapcaption">${perInd.map(x =>
-        `${esc(indLabel(x.m))} (${esc(periodOf(x.m))}, ${x.worseHigh ? ">" : "<"} ${fmtInd(x.m, x.thr)} ${esc(unitLabel(x.m))})`)
-        .join(" · ")}</p>` +
+      `<p class="mapcaption">${esc(T("period_compat"))}: ${compat}` +
+      (excludedByMode.length
+        ? ` · ${esc(T("excluded_by_period_mode"))}: ` +
+          excludedByMode.map(id => esc(indLabel(meta(id)))).join(", ")
+        : "") +
+      ` · <span class="sw incomplete-sw"></span> ` +
+      `${esc(T("incomplete_coverage"))} · ` +
+      `<span class="sw nodata-sw"></span> ${esc(T("no_data"))}</p>` +
       `<div class="tablewrap"><table><thead><tr><th>${esc(T("district"))}</th>` +
-      `<th>${esc(T("region"))}</th><th class="num">${esc(T("conditions_exceeded"))}</th>` +
-      `<th class="num">${esc(T("no_data"))}</th></tr></thead><tbody>` +
-      rows.slice(0, 30).map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.region)}</td>` +
-        `<td class="num">${r.count}/${perInd.length}</td>` +
-        `<td class="num">${r.missing}</td></tr>`).join("") +
+      `<th>${esc(T("region"))}</th>` +
+      `<th class="num">${esc(T("conditions_exceeded"))}</th>` +
+      `<th class="num">${esc(T("conditions_assessed"))}</th>` +
+      `<th class="num">${esc(T("conditions_unavailable"))}</th>` +
+      `<th class="num">${esc(T("coverage_pct"))}</th></tr></thead><tbody>` +
+      rows.slice(0, 30).map(r => `<tr><td>${esc(r.name)}</td>` +
+        `<td>${esc(r.region)}</td>` +
+        `<td class="num">${r.assessed ? r.exceeded : esc(T("no_data"))}</td>` +
+        `<td class="num">${r.assessed}</td>` +
+        `<td class="num">${r.unavailable}</td>` +
+        `<td class="num">${Math.round(r.coverage)}%</td></tr>`).join("") +
       `</tbody></table></div>`;
   }
   document.querySelectorAll("[data-hs]").forEach(el =>
     el.addEventListener("change", renderHotspots));
   $("hs-type").addEventListener("change", renderHotspots);
+  $("hs-mode").addEventListener("change", renderHotspots);
   $("hs-download").addEventListener("click", () => {
     const blob = new Blob([hsCsv], {type: "text/csv;charset=utf-8"});
     const a = document.createElement("a");

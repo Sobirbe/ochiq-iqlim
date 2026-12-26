@@ -114,3 +114,44 @@ Never mark v1.0 production-ready while critical correctness issues remain.
   PNG export deferred; source-check scheduling needs owner workflow
   edit; upstream re-verification sample not re-run in this pass
   (registry values unchanged except metadata + Yangiyöl name fix).
+
+## v1.1.0 scientific validation (2026-12-26)
+- P0-1 hotspots: exceeded/assessed/unavailable/coverage% per geography;
+  all-missing = No Data (never zero risk); none selected disables
+  calculation/download; incomplete coverage dashed-outline distinct;
+  stale-render token guard. CSV carries assessed/unavailable/coverage.
+- P0-2 ranking ties: single tieKey at documented ranking_precision for
+  national/regional ranks and top/bottom-ten boundaries; lists never
+  overlap after tie extension; rounded positive ("0+") never conflated
+  with true zero. Permanent water verified: 205 obs, 20 below 0.005%,
+  7 genuine zeros, 2 distinct tie groups below 0.005 (scripts/test_v11.js).
+- P0-3 temporal comparability: period modes — contemporary (period end
+  >=2023: PM2.5 2024, salinity 2024, degradation 2008–2023) default,
+  historical structural vulnerability (biodiversity 2015, water stress
+  1979–2019), all-periods mixed explicitly labelled; compatibility
+  caption lists each period + class, excluded-by-mode named.
+- P0-4 upstream verification: docs/UPSTREAM_VERIFICATION.md — PM2.5,
+  permanent water, water stress pass plausibility; salinity/MSA
+  plausible not re-verified; land degradation 41.2% vs UNCCD 26% is
+  not like-for-like (Band 10 window, variant unrecorded) and must not
+  be read as official SDG 15.3.1. No raster re-aggregation this pass.
+- P1-5 source monitoring: docs/workflows/source-monitor.yml.proposed +
+  docs/SOURCE_MONITOR_WORKFLOW.md prepared for owner paste; workflow
+  NOT merged/activated (owner decision). Weekly, read-only data,
+  issue on failure, last-known-good preserved.
+- P1-6/7 side-by-side year maps (identical fixed classification/scale,
+  same zoom, synced hover highlight) + hi-res PNG (2940×1980) and SVG
+  export with legend caption, period, unit, source/licence attribution.
+- P1-8 spatial inference: seeded permutation Moran (999, seed 20261226;
+  PM2.5 I=0.774, p=0.001), Local Moran + Gi* with BH-FDR, isolated
+  counted (1). Gi* hot 31 / cold 38 (|z|>1.96 unadjusted).
+- P1-9 trend serial dependence: lag-1 residual autocorrelation,
+  Mann–Kendall variance inflation (1+r1)/(1-r1) capped ×4, r1 reported.
+- P1-10 inequality eligibility by measurement scale (ratio only;
+  °C/score/MSA/elevation/categorical excluded even if positive).
+- P2: checker ALL OK; formatting + v1.1 tests pass; Playwright analysis
+  page five languages × 360/390/412/768/1024/1440/1920, zero overflow/
+  page errors. app.js 156,890 B raw / 47.3 KB gzip (v1.0 143,591/43.1).
+- Limitations: Karakalpak native review pending; upstream rasters not
+  re-aggregated; MSA variant + LPD variant unrecorded in registry;
+  source-monitor workflow awaiting owner application.

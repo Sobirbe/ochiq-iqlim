@@ -1,5 +1,25 @@
 # Changelog — Ochiq EcoAtlas
 
+## 1.1.0 — 2026-12-26
+
+Scientific validation and production completion: hotspot
+missing-data semantics (exceeded/assessed/unavailable/coverage per
+geography; all-missing = No Data; incomplete coverage visually
+distinct; none selected disables calculation); period-compatibility
+modes separating contemporary conditions from historical structural
+vulnerability; ranking tie precision unified across national/
+regional ranks and top/bottom-ten boundaries with no overlapping
+lists and rounded positives never conflated with true zeros;
+spatial inference (seeded permutation Moran's I, Local Moran and
+Gi* with Benjamini–Hochberg FDR, isolated geographies counted);
+trend serial-dependence adjustment; inequality eligibility by
+measurement scale; side-by-side year maps with identical fixed
+classification; high-resolution PNG/SVG export with legend, period,
+unit and attribution; upstream verification documented; scheduled
+source-monitoring workflow proposed for owner application (not
+merged). Ecology-only scope unchanged, no new indicators, no
+composite index.
+
 ## 1.0.0 — 2026-12-26
 
 Scientific, analytical, technical and visual upgrade (Phases 0–15,
