@@ -1,5 +1,27 @@
 # Changelog — Ochiq EcoAtlas
 
+## 1.0.0 — 2026-12-26
+
+Scientific, analytical, technical and visual upgrade (Phases 0–15,
+see PROJECT_PROGRESS.md): adaptive indicator-aware formatting
+(positive values never render as exact zero; `<0.01` below reporting
+precision); registry-authoritative direction, precision, trend
+eligibility, dataset type and multidimensional evidence quality
+(separate from ranking eligibility); dynamic freshness; ranking
+modes (condition / highest-lowest / improvement / deterioration)
+with common comparable period, reporting-precision ties,
+within-region ranks and CSV download; Theil–Sen + Mann–Kendall
+trends with endpoint/relative/percentage-point distinction; map
+year selector, fixed/quantile/equal-interval classification,
+animation, region zoom, SVG download, full screen and shareable
+URLs; national headlines with documented weighting; new Analysis
+page (environmental inequality and population exposure, multi-
+indicator hotspots without a composite index, Moran's I spatial
+clustering, data-status table); source manifest, data dictionary
+and geography crosswalk downloads; five-language quality pass and
+accessibility improvements. Ecology-only scope unchanged: 75 series,
+42 in district profile, 205 mapped groups / 206 units.
+
 ## 0.9.4 — 2026-12-26
 
 No per-indicator source names: profile, plates, rankings, report,

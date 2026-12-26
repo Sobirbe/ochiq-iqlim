@@ -7,7 +7,7 @@ International (CC BY 4.0)** licence:
 https://creativecommons.org/licenses/by/4.0/
 
 Attribution: cite **"Ochiq EcoAtlas project (2026), Ochiq EcoAtlas — Environment
-and climate of Uzbekistan's districts and regions, version 0.9.4"** with
+and climate of Uzbekistan's districts and regions, version 1.0.0"** with
 the site/repository URL, and cite the underlying source of each figure
 by its short source and period as shown beside the figure. The full
 citation, licence and source URLs for every series are given once in

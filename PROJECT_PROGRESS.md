@@ -1,0 +1,116 @@
+# Ochiq EcoAtlas — v1.0 programme progress
+
+Authoritative progress record for the scientific/analytical/technical/visual
+upgrade to v1.0 (owner master prompt, 2026-12-26). Ecology-only scope;
+context only temperature/population/territory; five languages; no author
+credit; missing ≠ zero; Namangan combined preserved; Aral cross-border.
+
+## Phase 0 — baseline (2026-12-26, verified)
+- Baseline main SHA `9dbb6e05c7c5aed5bb502286b97cf9cdc32e4a4d` (PR #21 merge),
+  live v0.9.4, https://sobirbe.github.io/ochiq-ecoatlas/ HTTP 200.
+- 75 registered/on-site series, 42 district-profile, 33 elsewhere;
+  205 mapped groups, 206 administrative units, 14 regions, 1,030 static pages.
+- Themes: water 25, land 24, hazards 12, air 6, context 5, biodiversity 3.
+- Spatial support: district grid 47, point 17, national 3, regional 2,
+  modelled basin 2, feature polygon 2, Aral window 1, district measured 1.
+- Rankable 49 in registry; rankings page universe 205 groups.
+- `water_surface_water_permanent_share`: 205 obs, 7 true zeros,
+  46 positive <0.05%, 0 missing — reproduces spec; 53 could render as 0
+  under 1-dp rounding (Phase 1 defect).
+- PM2.5 2024: 205 groups, 201 distinct raw, 142 distinct at 1 dp,
+  min 15.51, max 62.92 µg/m³ — reproduces spec.
+- Sizes: app.js 112,652 B; language.js 94,877 B; style.css 22,769 B;
+  registry.json 122,275 B; boundaries.geojson 192,441 B; index.html 2,727 B.
+- Recovery: revert the v1.0 PR merge commit on GitHub; redeploy via existing
+  Pages workflow; verify version.json + live pages in five languages.
+  Baseline regression values above are the checker reference.
+
+## Phases
+- [x] 0 Baseline and safeguards
+- [x] 1 Numerical/statistical correctness
+- [x] 2 Registry and geographical integrity
+- [x] 3 Data quality and freshness
+- [x] 4 Scientific ranking engine
+- [x] 5 Historical and trend analysis
+- [x] 6 Interactive map upgrade
+- [x] 7 Homepage and district profile redesign
+- [x] 8 Environmental inequality and exposure
+- [x] 9 Environmental hotspots
+- [x] 10 Language quality and accessibility
+- [x] 11 Automated data maintenance
+- [x] 12 Research data and reproducibility
+- [x] 13 Advanced spatial analysis
+- [x] 14 Climate scenarios
+- [x] 15 Final validation and production release
+
+Update this file at each verified milestone with commit/PR/live evidence.
+Never mark v1.0 production-ready while critical correctness issues remain.
+
+## v1.0.0 implementation (2026-12-26)
+- Phase 1: shared adaptive formatter (`fmtNum`/`fmtInd`/`fmtChange`),
+  registry reporting precision, `<0.01` below precision, true zero
+  stays 0, missing —; `scripts/test_formatting.js` passes all locales.
+- Phase 2: `scripts/enrich_registry.py` — direction, measurement/
+  temporal type, dataset type, geography version, aggregation/
+  weighting/denominator, precision, trend eligibility, comparability
+  group, quality dimensions, limitations, scenario/reference period;
+  unknown dates/versions null. Namangan combined preserved.
+- Phase 3: multidimensional evidence quality (8 dimensions, separate
+  from rankability; official ≠ high), dynamic dataset-type freshness,
+  data-status table on Analysis page.
+- Phase 4: ranking modes condition/extremes/improvement/deterioration,
+  common comparable period + year selector, reporting-precision ties,
+  national + within-region ranks, region/quality filters, CSV download,
+  small-sample single-table guard, descriptive highest/lowest.
+- Phase 5: endpoint vs trend; snapshot/endpoint/limited/exploratory/
+  robust tiers; Theil–Sen + Mann–Kendall (tie-corrected; serial
+  dependence not modelled — limitation), pp vs relative change,
+  n/missing/median/IQR/min–max detail. No interpolation.
+- Phase 6: map year selector, fixed (default)/quantile/equal-interval
+  classification with breaks in legend, animation (reduced-motion
+  respected), region zoom, SVG download, full screen, shareable URL,
+  missing ≠ zero styling, table twin retained. Side-by-side period
+  comparison and PNG export deferred (change-map code path exists in
+  drawChoropleth; not exposed in UI yet).
+- Phase 7: homepage search → national headlines (population-weighted
+  PM2.5 29.0 µg/m³ 2024, area-weighted permanent water 1.73%,
+  median July normal 28.6 °C, population) → map → tasks; profile
+  hierarchy retained with compact source/method link per indicator.
+- Phase 8: Analysis page inequality (weighted means, P10–P90,
+  P90/P10, CV, Gini/Theil non-negative only) + population-above-
+  threshold exposure, labelled district-level not individual.
+- Phase 9: hotspots count-of-conditions (PM2.5, salinity,
+  degradation, water stress, biodiversity), relative/documented
+  absolute (PM2.5 WHO 5 µg/m³) thresholds, missing shown, periods
+  listed, CSV + map, no composite index/probability.
+- Phase 10: 72 new keys × 5 languages, terminology glossary, fixes
+  (75 ta körsatkiç, Tuman profili, Yangiyöl şahri), focus-visible,
+  reduced motion, 390px/desktop render checks, no overflow/errors.
+  Karakalpak native review still pending (labelled).
+- Phase 11: source manifest (75) + check_sources.py (offline schema/
+  checksum validation; availability check read-only, last-known-good
+  retained, quarantine documented in docs/DATA_MAINTENANCE.md).
+  No workflow file changed (owner-applied if scheduling is wanted).
+- Phase 12: data dictionary, geography crosswalk (206→205),
+  source manifest, spatial adjacency downloads; manifest 110 files
+  sha256; centralised citations + compact per-indicator link.
+- Phase 13: queen adjacency (205 groups, 1 isolated: 1730226),
+  Global Moran's I on Analysis page, descriptive only — permutation
+  significance / LISA / Gi* deferred, not claimed.
+- Phase 14: docs/CLIMATE_SCENARIOS.md audit; normals/reanalysis/
+  projections/live separated; SSP1-2.6 gap retained; air vs
+  land-surface temperature never combined.
+- Phase 15: checker 1,653 ok ALL OK; staging succeeds (72 MB,
+  1,030 static pages, sitemap incl. analysis.html); Playwright
+  desktop+390px, five languages spot-checked, zero page errors,
+  zero horizontal overflow. Initial transfer (gzip): index 0.9 KB,
+  app.js 43.1 KB, language.js 36.8 KB, style 6.2 KB, registry
+  21.7 KB, boundaries 43.4 KB. Baseline app.js 112,652 B raw →
+  143,591 B (new analysis/map/ranking code); no performance gain
+  claimed.
+- Remaining limitations: Karakalpak native review; candidate (not
+  official) boundaries; Mann–Kendall serial dependence; Moran
+  permutation/LISA deferred; side-by-side map comparison UI and
+  PNG export deferred; source-check scheduling needs owner workflow
+  edit; upstream re-verification sample not re-run in this pass
+  (registry values unchanged except metadata + Yangiyöl name fix).

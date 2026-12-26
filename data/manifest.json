@@ -1,6 +1,6 @@
 {
  "generated": "2026-12-26",
- "version": "0.9.4",
+ "version": "1.0.0",
  "note": "sha256 of staged data files; regenerate with scripts/build_manifest.py after data changes",
  "files": [
   {
@@ -134,14 +134,24 @@
    "sha256": "885a3a8defb0da31b60ba55c81309193112f13f995fa82b744fc156d195346f5"
   },
   {
+   "path": "data/data_dictionary.json",
+   "bytes": 93896,
+   "sha256": "5b78c3d0fe23203dc2a9807f585264f213c0f3deb0726eac7cb92b2a986d9c6e"
+  },
+  {
    "path": "data/district_names.json",
    "bytes": 62788,
-   "sha256": "c2e7c83b2535834c385f48d0dbcded470fcb0642944a5cdc22908a92ddd2ade2"
+   "sha256": "0a1b4b4c39f0258451bbf236bf4ae2ff756d211120238671eff6bec40053296e"
   },
   {
    "path": "data/environment.csv",
    "bytes": 326880,
    "sha256": "2ff71320fc32d5192728394711e8593a314ec66074d4f360301093bfe916c939"
+  },
+  {
+   "path": "data/geography_crosswalk.json",
+   "bytes": 68030,
+   "sha256": "ad58192b782a856bf8171eae1a06220a24033516caec295d3e1b88d0efebe6d5"
   },
   {
    "path": "data/groundwater_g3p.json",
@@ -155,13 +165,13 @@
   },
   {
    "path": "data/indicator_registry.json",
-   "bytes": 578305,
-   "sha256": "421ea8572f6a0c44e5577fdd1e720d87ea5c234a5e88dd4d6beac8ccb7598b8e"
+   "bytes": 547867,
+   "sha256": "2407e85a61a4895fba85b7de40ad5a677731ca27dd07c470c4b20e9066fd900a"
   },
   {
    "path": "data/registry.json",
-   "bytes": 122275,
-   "sha256": "8da3ba6b2859cb9e8f61f130b49e632843f1a0cf30874a5eb7f3918eb37a459a"
+   "bytes": 240952,
+   "sha256": "8053eb1c3f402a6e92705688eaf329ae7bde0613f0c7acc528d6d06a31262364"
   },
   {
    "path": "data/series/biodiversity_intactness_msa.json",
@@ -507,6 +517,16 @@
    "path": "data/series/vegetation_fraction_sentinel.json",
    "bytes": 4545,
    "sha256": "c258c3e256ba9cb78e12729f7603bbb635955d4d4df2514c1abf0d5de722ea22"
+  },
+  {
+   "path": "data/source_manifest.json",
+   "bytes": 234768,
+   "sha256": "6fb90da4535c1f893c220a5167d4e6e170a90eda90521005521cc288a3a02e23"
+  },
+  {
+   "path": "data/spatial_adjacency.json",
+   "bytes": 11342,
+   "sha256": "16837d81c98bed0e1b3daefd914a8aef2746d8093a11ed3e50a19955b8f0ab26"
   },
   {
    "path": "data/water_aral_sea_remaining_water_area_chang_2025.json",
